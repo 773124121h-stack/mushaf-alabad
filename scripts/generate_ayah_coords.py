@@ -82,14 +82,25 @@ def find_outer_box(arr, page_num, inner_box):
             return max(0, int(cols[0]) - 6), max(0, int(rows[0]) - 6), min(w, int(cols[-1]) + 6), min(h, int(rows[-1]) + 6)
         return int(w * 0.08), int(h * 0.08), int(w * 0.92), int(h * 0.92)
 
-    # Uniform symmetric border margin around exact inner_box so every page's left/right border
-    # has the EXACT same proportional width and aligns in a laser-straight column in vertical scroll!
-    bx = int(round(w * 0.050))
-    by = int(round(h * 0.037))
-    ox1 = max(0, ix1 - bx)
-    ox2 = min(w, ix2 + bx)
-    oy1 = max(0, iy1 - by)
-    oy2 = min(h, iy2 + by)
+    # Detect the EXACT outer black line of Mushaf Al-Abad's ornamental frame on all 4 sides
+    # so every page's left & right vertical frame columns align in a laser-straight line with zero white sliver!
+    sub = arr.astype(np.int16)
+    r, g, b = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
+    gray = (r + g + b) / 3.0
+    gold = (r > 95) & (g > 90) & (((r + g) // 2 - b) > 26)
+    dark = (gray < 180) & (~gold)
+    mid_col = dark[int(h * 0.22):int(h * 0.78), :].mean(axis=0)
+    mid_row = dark[:, int(w * 0.24):int(w * 0.76)].mean(axis=1)
+
+    l_outer = np.where(mid_col[int(w * 0.04):max(int(w * 0.04) + 1, ix1 - 10)] > 0.45)[0]
+    r_outer = np.where(mid_col[min(w - 1, ix2 + 10):int(w * 0.96)] > 0.45)[0]
+    t_outer = np.where(mid_row[int(h * 0.03):max(int(h * 0.03) + 1, iy1 - 10)] > 0.45)[0]
+    b_outer = np.where(mid_row[min(h - 1, iy2 + 10):int(h * 0.97)] > 0.45)[0]
+
+    ox1 = (int(w * 0.04) + int(l_outer[0])) if len(l_outer) else max(0, ix1 - int(round(w * 0.048)))
+    ox2 = (min(w - 1, ix2 + 10) + int(r_outer[-1]) + 1) if len(r_outer) else min(w, ix2 + int(round(w * 0.048)))
+    oy1 = (int(h * 0.03) + int(t_outer[0])) if len(t_outer) else max(0, iy1 - int(round(h * 0.036)))
+    oy2 = (min(h - 1, iy2 + 10) + int(b_outer[-1]) + 1) if len(b_outer) else min(h, iy2 + int(round(h * 0.036)))
     return ox1, oy1, ox2, oy2
 
 

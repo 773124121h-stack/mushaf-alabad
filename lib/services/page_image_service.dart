@@ -134,8 +134,22 @@ class PageImageService {
   }
 
   Future<File?> getShareablePageFile(int pageNum) async {
+    final name = _fileName(pageNum);
+    if (usePlainEdition && kPlainVariantPages.contains(pageNum)) {
+      try {
+        final bytes = await rootBundle.load('assets/pages_plain/$name');
+        final dir = await getTemporaryDirectory();
+        final outFile = File('${dir.path}/mushaf_alabad_rasm_p$pageNum.webp');
+        await outFile.writeAsBytes(bytes.buffer.asUint8List());
+        return outFile;
+      } catch (_) {}
+      if (_plainCacheDirPath != null) {
+        final cached = File('$_plainCacheDirPath/$name');
+        if (cached.existsSync()) return cached;
+      }
+    }
     if (isBundledOffline) {
-      final bytes = await rootBundle.load('assets/pages/${_fileName(pageNum)}');
+      final bytes = await rootBundle.load('assets/pages/$name');
       final dir = await getTemporaryDirectory();
       final outFile = File('${dir.path}/mushaf_alabad_p$pageNum.webp');
       await outFile.writeAsBytes(bytes.buffer.asUint8List());

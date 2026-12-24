@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -144,10 +145,15 @@ class _MushafScreenState extends State<MushafScreen> {
     });
   }
 
+  double _continuousPageExtent(BuildContext context) {
+    final w = MediaQuery.of(context).size.width;
+    return w * (_hideBorder ? 1.585 : 1.525);
+  }
+
   void _goToPage(int page) {
     final target = page.clamp(1, 604);
     if (_scrollMode == 'vertical_continuous') {
-      final pageHeight = MediaQuery.of(context).size.width * (_hideBorder ? 1.585 : 1.356);
+      final pageHeight = _continuousPageExtent(context);
       if (_continuousScroll.hasClients) {
         _continuousScroll.jumpTo((target - 1) * pageHeight);
       }
@@ -215,19 +221,77 @@ class _MushafScreenState extends State<MushafScreen> {
 
   String _ayahKey(int s, int a) => '$s:$a';
 
+  Future<File> _stampMushafWatermark(File srcFile, int pageNum, String surahName) async {
+    try {
+      final bytes = await srcFile.readAsBytes();
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      final ui.Image img = frame.image;
+      final int w = img.width;
+      final int h = img.height;
+      const int footerH = 68;
+
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, w.toDouble(), (h + footerH).toDouble()));
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, w.toDouble(), (h + footerH).toDouble()),
+        Paint()..color = const Color(0xFFFFFFFF),
+      );
+      canvas.drawImage(img, Offset.zero, Paint());
+
+      // شريط توقيع «مصحف العابد» الأنيق أسفل الصفحة دون المساس بأي حرف من الآيات
+      canvas.drawRect(
+        Rect.fromLTWH(0, h.toDouble(), w.toDouble(), footerH.toDouble()),
+        Paint()..color = const Color(0xFF0B3B2E),
+      );
+      canvas.drawRect(
+        Rect.fromLTWH(0, h.toDouble(), w.toDouble(), 3.0),
+        Paint()..color = const Color(0xFFD4AF37),
+      );
+
+      final tp = TextPainter(
+        text: TextSpan(
+          text: 'مصحف العابد  •  سورة $surahName  •  صفحة $pageNum',
+          style: const TextStyle(
+            color: Color(0xFFE5C158),
+            fontSize: 26,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        textDirection: TextDirection.rtl,
+      )..layout(maxWidth: w.toDouble() - 32);
+      tp.paint(
+        canvas,
+        Offset((w - tp.width) / 2, h + (footerH - tp.height) / 2),
+      );
+
+      final picture = recorder.endRecording();
+      final outImg = await picture.toImage(w, h + footerH);
+      final pngData = await outImg.toByteData(format: ui.ImageByteFormat.png);
+      if (pngData != null) {
+        final tmpDir = await getTemporaryDirectory();
+        final branded = File('${tmpDir.path}/mushaf_alabad_p${pageNum}_shared.png');
+        await branded.writeAsBytes(pngData.buffer.asUint8List());
+        return branded;
+      }
+    } catch (_) {}
+    return srcFile;
+  }
+
   Future<void> _shareCurrentPage() async {
     try {
-      final outFile = await PageImageService.instance.getShareablePageFile(_currentPage);
-      if (outFile == null) {
+      final rawFile = await PageImageService.instance.getShareablePageFile(_currentPage);
+      if (rawFile == null) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر تجهيز صورة الصفحة للمشاركة')));
         }
         return;
       }
       final surah = surahForPage(_currentPage);
+      final brandedFile = await _stampMushafWatermark(rawFile, _currentPage, surah.name);
       await Share.shareXFiles(
-        [XFile(outFile.path)],
-        text: 'صفحة $_currentPage — سورة ${surah.name} | تطبيق مصحف العابد',
+        [XFile(brandedFile.path)],
+        text: 'صفحة $_currentPage — سورة ${surah.name} | من تطبيق مصحف العابد',
       );
     } catch (e) {
       if (mounted) {
@@ -1111,9 +1175,92 @@ class _MushafScreenState extends State<MushafScreen> {
     );
   }
 
+  String _toWesternDigits(String s) {
+    const ar = '٠١٢٣٤٥٦٧٨٩';
+    const fa = '۰۱۲۳۴۵۶۷۸۹';
+    var out = s;
+    for (int i = 0; i < 10; i++) {
+      out = out.replaceAll(ar[i], '$i').replaceAll(fa[i], '$i');
+    }
+    return out;
+  }
+
+  int? _resolveQuickJumpPage(String raw) {
+    final cleaned = _toWesternDigits(raw).trim();
+    if (cleaned.isEmpty) return null;
+    final norm = QuranDataService.normalizeArabic(cleaned);
+    final numMatch = RegExp(r'\d+').firstMatch(cleaned);
+    final numVal = numMatch != null ? int.tryParse(numMatch.group(0)!) : null;
+
+    if (numVal != null) {
+      if (norm.contains('جزء') || norm.startsWith('ج ')) {
+        if (numVal >= 1 && numVal <= 30) return kJuzStartPages[numVal - 1];
+      }
+      if (norm.contains('حزب') || norm.startsWith('ح ')) {
+        if (numVal >= 1 && numVal <= 60) return kHizbStartPages[numVal - 1];
+      }
+      if (norm.contains('صفح') || norm.contains('ص ') || RegExp(r'^\d+$').hasMatch(cleaned)) {
+        if (numVal >= 1 && numVal <= 604) return numVal;
+      }
+      if (norm.contains('سور') && numVal >= 1 && numVal <= 114) {
+        return kSurahs[numVal - 1].startPage;
+      }
+    }
+
+    final surahQuery = norm.replaceFirst(RegExp(r'^سوره\s*'), '').trim();
+    if (surahQuery.isNotEmpty) {
+      for (final s in kSurahs) {
+        if (QuranDataService.normalizeArabic(s.name) == surahQuery) return s.startPage;
+      }
+      for (final s in kSurahs) {
+        if (QuranDataService.normalizeArabic(s.name).contains(surahQuery)) return s.startPage;
+      }
+    }
+    return null;
+  }
+
+  List<MapEntry<String, int>> _quickJumpSuggestions(String raw) {
+    final cleaned = _toWesternDigits(raw).trim();
+    if (cleaned.isEmpty) return const [];
+    final norm = QuranDataService.normalizeArabic(cleaned);
+    final res = <MapEntry<String, int>>[];
+    final numMatch = RegExp(r'\d+').firstMatch(cleaned);
+    final numVal = numMatch != null ? int.tryParse(numMatch.group(0)!) : null;
+
+    if (numVal != null) {
+      if (numVal >= 1 && numVal <= 604) {
+        final s = surahForPage(numVal);
+        res.add(MapEntry('صفحة $numVal — سورة ${s.name}', numVal));
+      }
+      if (numVal >= 1 && numVal <= 30) {
+        res.add(MapEntry('الجزء $numVal (صفحة ${kJuzStartPages[numVal - 1]})', kJuzStartPages[numVal - 1]));
+      }
+      if (numVal >= 1 && numVal <= 60) {
+        res.add(MapEntry('الحزب $numVal (صفحة ${kHizbStartPages[numVal - 1]})', kHizbStartPages[numVal - 1]));
+      }
+      if (numVal >= 1 && numVal <= 114) {
+        final s = kSurahs[numVal - 1];
+        res.add(MapEntry('سورة ${s.name} ($numVal) — صفحة ${s.startPage}', s.startPage));
+      }
+    }
+
+    final surahQuery = norm.replaceFirst(RegExp(r'^سوره\s*'), '').trim();
+    if (surahQuery.isNotEmpty && !RegExp(r'^\d+$').hasMatch(cleaned)) {
+      for (final s in kSurahs) {
+        if (QuranDataService.normalizeArabic(s.name).contains(surahQuery)) {
+          res.add(MapEntry('سورة ${s.name} (${s.type}) — صفحة ${s.startPage}', s.startPage));
+          if (res.length >= 6) break;
+        }
+      }
+    }
+    return res;
+  }
+
   Widget _buildDrawer() {
     final surah = surahForPage(_currentPage);
     final juz = juzForPage(_currentPage);
+    final hizb = hizbForPage(_currentPage);
+    final quickCtrl = TextEditingController();
     return Drawer(
       backgroundColor: const Color(0xFF0E2921),
       child: SafeArea(
@@ -1126,7 +1273,83 @@ class _MushafScreenState extends State<MushafScreen> {
               subtitle: Text('مصحف مخطوط بالرسم العثماني', style: TextStyle(color: Colors.white70, fontSize: 12)),
             ),
             const Divider(color: Color(0x55D4AF37)),
-            // Quick dropdowns like Ayat screenshot (Surah / Juz / Page)
+            // فهرس ذكي بالكتابة: اسم السورة، رقم الصفحة، الجزء، أو الحزب
+            StatefulBuilder(
+              builder: (ctx, setJumpState) {
+                final suggestions = _quickJumpSuggestions(quickCtrl.text);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: quickCtrl,
+                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                      textInputAction: TextInputAction.go,
+                      decoration: InputDecoration(
+                        hintText: 'اكتب سورة أو صفحة أو جزء أو حزب...',
+                        hintStyle: const TextStyle(color: Colors.white54, fontSize: 12),
+                        prefixIcon: const Icon(Icons.manage_search, color: Color(0xFFE5C158), size: 20),
+                        suffixIcon: IconButton(
+                          icon: const Icon(Icons.arrow_circle_left, color: Color(0xFFE5C158)),
+                          onPressed: () {
+                            final p = _resolveQuickJumpPage(quickCtrl.text);
+                            if (p != null) {
+                              Navigator.pop(context);
+                              _goToPage(p);
+                            }
+                          },
+                        ),
+                        filled: true,
+                        fillColor: const Color(0xFF143C30),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: Color(0x55D4AF37)),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: Color(0x55D4AF37)),
+                        ),
+                      ),
+                      onChanged: (_) => setJumpState(() {}),
+                      onSubmitted: (val) {
+                        final p = _resolveQuickJumpPage(val);
+                        if (p != null) {
+                          Navigator.pop(context);
+                          _goToPage(p);
+                        }
+                      },
+                    ),
+                    if (suggestions.isNotEmpty)
+                      Container(
+                        margin: const EdgeInsets.only(top: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF143C30),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0x55D4AF37)),
+                        ),
+                        child: Column(
+                          children: suggestions
+                              .map(
+                                (item) => ListTile(
+                                  dense: true,
+                                  visualDensity: const VisualDensity(vertical: -3),
+                                  leading: const Icon(Icons.menu_book, color: Color(0xFFE5C158), size: 16),
+                                  title: Text(item.key, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                                  onTap: () {
+                                    Navigator.pop(context);
+                                    _goToPage(item.value);
+                                  },
+                                ),
+                              )
+                              .toList(),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+            // قوائم منسدلة للفهرس: السورة / الجزء / الحزب / الصفحة
             Row(
               children: [
                 Expanded(
@@ -1158,17 +1381,37 @@ class _MushafScreenState extends State<MushafScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            _DrawerDropdown<int>(
-              label: 'الانتقال السريع للصفحة (1 - 604)',
-              value: _currentPage,
-              items: List.generate(604, (i) => DropdownMenuItem(value: i + 1, child: Text('صفحة ${i + 1}'))),
-              onChanged: (v) {
-                if (v != null) {
-                  Navigator.pop(context);
-                  _goToPage(v);
-                }
-              },
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: _DrawerDropdown<int>(
+                    label: 'الحزب',
+                    value: hizb,
+                    items: List.generate(60, (i) => DropdownMenuItem(value: i + 1, child: Text('الحزب ${i + 1}'))),
+                    onChanged: (v) {
+                      if (v != null) {
+                        Navigator.pop(context);
+                        _goToPage(kHizbStartPages[v - 1]);
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _DrawerDropdown<int>(
+                    label: 'الصفحة',
+                    value: _currentPage,
+                    items: List.generate(604, (i) => DropdownMenuItem(value: i + 1, child: Text('صفحة ${i + 1}'))),
+                    onChanged: (v) {
+                      if (v != null) {
+                        Navigator.pop(context);
+                        _goToPage(v);
+                      }
+                    },
+                  ),
+                ),
+              ],
             ),
             const Divider(color: Color(0x33FFFFFF)),
             _DrawerTile(icon: Icons.search, title: 'بحث في نصوص الآيات', onTap: () { Navigator.pop(context); _openSearchSheet(); }),
@@ -1380,6 +1623,16 @@ class _MushafScreenState extends State<MushafScreen> {
                 ],
               ),
             ),
+            const SizedBox(height: 16),
+            const Divider(color: Color(0x1FFFFFFF)),
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'تصميم التطبيق: حذيفة زايد',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0x55FFFFFF), fontSize: 11),
+              ),
+            ),
           ],
         ),
       ),
@@ -1537,6 +1790,9 @@ class _MushafScreenState extends State<MushafScreen> {
                     hifzMaskMode: _hifzMaskMode,
                     revealedKeys: _revealedAyahKeys,
                     isNight: _readingTheme == 'night',
+                    innerBox: QuranDataService.instance.getPageInnerBox(pageNum, useRasm: _usePlainEdition),
+                    outerBox: QuranDataService.instance.getPageOuterBox(pageNum, useRasm: _usePlainEdition),
+                    hideBorder: _hideBorder,
                   ),
                 ),
               ],
@@ -1569,16 +1825,16 @@ class _MushafScreenState extends State<MushafScreen> {
     final Rect innerBox = QuranDataService.instance.getPageInnerBox(pageNum, useRasm: _usePlainEdition);
     final Rect outerBox = QuranDataService.instance.getPageOuterBox(pageNum, useRasm: _usePlainEdition);
 
-    // 1. وضع التمرير العمودي المتواصل (متزن تماماً دون أي أطراف إطار مقصوصة أو مائلة)
+    // 1. وضع التمرير العمودي المتواصل (ارتفاع موحد 100% يمنع أي انحراف في اسم السورة ورقم الصفحة)
     if (continuous) {
+      final double screenW = MediaQuery.of(context).size.width;
+      final double pageH = _continuousPageExtent(context);
       if (isOpening) {
         final openingCropped = cropBox(outerBox.left, outerBox.top, outerBox.right, outerBox.bottom);
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: SizedBox(
-            width: MediaQuery.of(context).size.width,
-            child: FittedBox(fit: BoxFit.fitWidth, child: openingCropped),
-          ),
+        return SizedBox(
+          width: screenW,
+          height: pageH,
+          child: FittedBox(fit: BoxFit.contain, child: openingCropped),
         );
       }
       if (_hideBorder) {
@@ -1589,25 +1845,28 @@ class _MushafScreenState extends State<MushafScreen> {
           innerBox.right - 0.001,
           innerBox.bottom - 0.001,
         );
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: MediaQuery.of(context).size.width,
-              child: FittedBox(fit: BoxFit.fitWidth, child: cleanInner),
-            ),
-            Container(height: 1.0, color: const Color(0x44D4AF37)),
-          ],
+        return SizedBox(
+          width: screenW,
+          height: pageH,
+          child: Column(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  width: screenW,
+                  child: FittedBox(fit: BoxFit.fill, child: cleanInner),
+                ),
+              ),
+              Container(height: 1.0, color: const Color(0x44D4AF37)),
+            ],
+          ),
         );
       } else {
-        // الإطار الزخرفي كامل ومتزن وموزون 100% لكل صفحة في التمرير العمودي
+        // الإطار الزخرفي كامل ومتزن وملتصق تماماً بين الصفحات (فراغ 0px)
         final balancedOuter = cropBox(outerBox.left, outerBox.top, outerBox.right, outerBox.bottom);
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: SizedBox(
-            width: MediaQuery.of(context).size.width,
-            child: FittedBox(fit: BoxFit.fitWidth, child: balancedOuter),
-          ),
+        return SizedBox(
+          width: screenW,
+          height: pageH,
+          child: FittedBox(fit: BoxFit.fill, child: balancedOuter),
         );
       }
     }
@@ -1701,7 +1960,7 @@ class _MushafScreenState extends State<MushafScreen> {
                     ? NotificationListener<ScrollNotification>(
                         onNotification: (n) {
                           if (n is ScrollUpdateNotification && _continuousScroll.hasClients) {
-                            final pageH = MediaQuery.of(context).size.width * (_hideBorder ? 1.585 : 1.356);
+                            final pageH = _continuousPageExtent(context);
                             if (pageH > 0) {
                               final est = ((_continuousScroll.offset + pageH * 0.4) / pageH).floor() + 1;
                               if (est >= 1 && est <= 604 && est != _currentPage) {
@@ -1726,6 +1985,7 @@ class _MushafScreenState extends State<MushafScreen> {
                         },
                         child: ListView.builder(
                           controller: _continuousScroll,
+                          itemExtent: _continuousPageExtent(context),
                           padding: _splitTafsirMode
                               ? EdgeInsets.only(bottom: MediaQuery.of(context).size.height * 0.40)
                               : EdgeInsets.zero,
@@ -2040,6 +2300,25 @@ class _AyahOverlayPainter extends CustomPainter {
   final bool hifzMaskMode;
   final Set<String> revealedKeys;
   final bool isNight;
+  final Rect innerBox;
+  final Rect outerBox;
+  final bool hideBorder;
+
+  // مواضع السجدات الـ 15 في المصحف الشريف (رواية حفص عن عاصم)
+  static const Set<String> kSajdahKeys = {
+    '7:206', '13:15', '16:50', '17:109', '19:58',
+    '22:18', '22:77', '25:60', '27:26', '32:15',
+    '38:24', '41:38', '53:62', '84:21', '96:19',
+  };
+
+  // مواضع السكتات اللطيفة في رواية حفص عن عاصم
+  static const Map<String, String> kSaktahLabels = {
+    '18:1': 'سكتة لطيفة',
+    '36:52': 'سكتة لطيفة',
+    '75:27': 'سكتة لطيفة',
+    '83:14': 'سكتة لطيفة',
+    '69:28': 'سكتة جائزة',
+  };
 
   _AyahOverlayPainter({
     required this.boxes,
@@ -2048,7 +2327,54 @@ class _AyahOverlayPainter extends CustomPainter {
     required this.hifzMaskMode,
     required this.revealedKeys,
     required this.isNight,
+    required this.innerBox,
+    required this.outerBox,
+    required this.hideBorder,
   });
+
+  void _drawMarkerBadge(
+    Canvas canvas,
+    Size size,
+    Rect anchorRect,
+    String label,
+    Color bgColor,
+    Color borderColor,
+    Color textColor,
+  ) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          color: textColor,
+          fontSize: 16,
+          fontWeight: FontWeight.bold,
+          height: 1.0,
+        ),
+      ),
+      textDirection: TextDirection.rtl,
+    )..layout();
+
+    final double padX = 8;
+    final double padY = 4;
+    final double bw = tp.width + padX * 2;
+    final double bh = tp.height + padY * 2;
+    final double leftAnchor = (hideBorder ? innerBox.left : outerBox.left) * size.width + 4;
+    final double topY = (anchorRect.top + (anchorRect.height - bh) / 2)
+        .clamp(innerBox.top * size.height + 2, innerBox.bottom * size.height - bh - 2);
+    final badgeRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(leftAnchor, topY, bw, bh),
+      const Radius.circular(10),
+    );
+    canvas.drawRRect(badgeRect, Paint()..color = bgColor);
+    canvas.drawRRect(
+      badgeRect,
+      Paint()
+        ..color = borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6,
+    );
+    tp.paint(canvas, Offset(leftAnchor + padX, topY + padY));
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2059,15 +2385,25 @@ class _AyahOverlayPainter extends CustomPainter {
       ..color = const Color(0x88D4AF37)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.8;
+    final sajdahUnderline = Paint()
+      ..color = const Color(0xBB0B3B2E)
+      ..strokeWidth = 2.4;
+    final saktahUnderline = Paint()
+      ..color = const Color(0xBB8E1C1C)
+      ..strokeWidth = 2.4;
 
     for (final box in boxes) {
       final key = '${box.surah}:${box.ayah}';
       final isPlaying = key == playingKey;
       final isSelected = key == selectedKey;
       final isMasked = hifzMaskMode && !revealedKeys.contains(key);
+      final isSajdah = kSajdahKeys.contains(key);
+      final saktahLabel = kSaktahLabels[key];
 
-      if (!isPlaying && !isSelected && !isMasked) continue;
+      if (!isPlaying && !isSelected && !isMasked && !isSajdah && saktahLabel == null) continue;
 
+      Rect? firstRect;
+      Rect? lastRect;
       for (final nr in box.rects) {
         final r = Rect.fromLTWH(
           nr.left * size.width,
@@ -2075,6 +2411,8 @@ class _AyahOverlayPainter extends CustomPainter {
           nr.width * size.width,
           nr.height * size.height,
         );
+        firstRect ??= r;
+        lastRect = r;
         final rr = RRect.fromRectAndRadius(r, const Radius.circular(4));
         if (isMasked) {
           canvas.drawRRect(rr, maskPaint);
@@ -2084,6 +2422,35 @@ class _AyahOverlayPainter extends CustomPainter {
         } else if (isSelected) {
           canvas.drawRRect(rr, selectPaint);
         }
+
+        if (!isMasked && isSajdah) {
+          canvas.drawLine(Offset(r.left, r.bottom - 1), Offset(r.right, r.bottom - 1), sajdahUnderline);
+        } else if (!isMasked && saktahLabel != null) {
+          canvas.drawLine(Offset(r.left, r.bottom - 1), Offset(r.right, r.bottom - 1), saktahUnderline);
+        }
+      }
+
+      if (!isMasked && isSajdah && lastRect != null) {
+        _drawMarkerBadge(
+          canvas,
+          size,
+          lastRect,
+          '۩ سجدة',
+          const Color(0xE80B3B2E),
+          const Color(0xFFE5C158),
+          const Color(0xFFFFE082),
+        );
+      }
+      if (!isMasked && saktahLabel != null && firstRect != null) {
+        _drawMarkerBadge(
+          canvas,
+          size,
+          firstRect,
+          saktahLabel,
+          const Color(0xE87A1C1C),
+          const Color(0xFFFFD54F),
+          const Color(0xFFFFFFFF),
+        );
       }
     }
   }
@@ -2095,6 +2462,7 @@ class _AyahOverlayPainter extends CustomPainter {
       old.hifzMaskMode != hifzMaskMode ||
       old.revealedKeys.length != revealedKeys.length ||
       old.isNight != isNight ||
+      old.hideBorder != hideBorder ||
       old.boxes != boxes;
 }
 

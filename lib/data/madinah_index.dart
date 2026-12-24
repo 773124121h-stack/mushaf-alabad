@@ -159,3 +159,24 @@ String surahNameByNumber(int num) {
   if (num < 1 || num > 114) return '';
   return kSurahs[num - 1].name;
 }
+
+const List<int> kHizbStartPages = [
+  1, 11, 22, 32, 42, 51, 62, 72, 82, 92,
+  102, 111, 121, 132, 142, 151, 162, 173, 182, 192,
+  201, 212, 222, 232, 242, 252, 262, 272, 282, 292,
+  302, 312, 322, 332, 342, 352, 362, 371, 382, 392,
+  402, 413, 422, 431, 442, 451, 462, 472, 482, 491,
+  502, 513, 522, 531, 542, 553, 562, 572, 582, 591,
+];
+
+int hizbForPage(int page) {
+  int hizb = 1;
+  for (int i = 0; i < kHizbStartPages.length; i++) {
+    if (kHizbStartPages[i] <= page) {
+      hizb = i + 1;
+    } else {
+      break;
+    }
+  }
+  return hizb;
+}
