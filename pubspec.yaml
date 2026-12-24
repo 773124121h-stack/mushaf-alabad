@@ -1,7 +1,7 @@
 name: mushaf_alabad
-description: تطبيق مصحف العابد - مصحف مخطوط مع التفسير الميسر والقراء والبحث واختبارات الحفظ
+description: تطبيق مصحف العابد V3 - مصحف مخطوط مع الشاشة المقسومة، إخفاء/إظهار النقش، مشاركة الصفحة، تظليل الآيات، 20 قارئاً، التفسير الميسر، وضع التسميع، وفضل القرآن
 publish_to: 'none'
-version: 1.0.0+1
+version: 3.0.0+3
 
 environment:
   sdk: '>=3.2.0 <4.0.0'
@@ -16,6 +16,7 @@ dependencies:
   path_provider: ^2.1.4
   audioplayers: ^6.1.0
   wakelock_plus: ^1.2.8
+  share_plus: ^10.1.2
 
 dev_dependencies:
   flutter_test:

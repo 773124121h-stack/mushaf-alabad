@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class BookmarkItem {
   final String id;
   final int page;
-  final String category; // ختمة، حفظ، مراجعة، ملاحظة
+  final String category;
   final String note;
   final int createdAt;
 
@@ -35,39 +35,40 @@ class BookmarkItem {
 
 class StorageService {
   static const _kLastPage = 'last_page';
-  static const _kTheme = 'reading_theme'; // day, night, sepia
+  static const _kTheme = 'reading_theme';
   static const _kBookmarks = 'bookmarks_list';
+  static const _kHideBorder = 'hide_border_frame';
+  static const _kBrightness = 'screen_dimmer';
+  static const _kScrollMode = 'scroll_mode'; // horizontal, vertical_page, vertical_continuous
+  static const _kShowRibbon = 'show_side_ribbon';
 
-  Future<int> getLastPage() async {
-    final p = await SharedPreferences.getInstance();
-    return p.getInt(_kLastPage) ?? 1;
-  }
+  Future<int> getLastPage() async => (await SharedPreferences.getInstance()).getInt(_kLastPage) ?? 1;
+  Future<void> saveLastPage(int page) async => (await SharedPreferences.getInstance()).setInt(_kLastPage, page);
 
-  Future<void> saveLastPage(int page) async {
-    final p = await SharedPreferences.getInstance();
-    await p.setInt(_kLastPage, page);
-  }
+  Future<String> getReadingTheme() async => (await SharedPreferences.getInstance()).getString(_kTheme) ?? 'day';
+  Future<void> saveReadingTheme(String mode) async => (await SharedPreferences.getInstance()).setString(_kTheme, mode);
 
-  Future<String> getReadingTheme() async {
-    final p = await SharedPreferences.getInstance();
-    return p.getString(_kTheme) ?? 'day';
-  }
+  Future<bool> getHideBorder() async => (await SharedPreferences.getInstance()).getBool(_kHideBorder) ?? false;
+  Future<void> saveHideBorder(bool val) async => (await SharedPreferences.getInstance()).setBool(_kHideBorder, val);
 
-  Future<void> saveReadingTheme(String mode) async {
-    final p = await SharedPreferences.getInstance();
-    await p.setString(_kTheme, mode);
-  }
+  Future<double> getBrightness() async => (await SharedPreferences.getInstance()).getDouble(_kBrightness) ?? 1.0;
+  Future<void> saveBrightness(double val) async => (await SharedPreferences.getInstance()).setDouble(_kBrightness, val);
+
+  Future<String> getScrollMode() async => (await SharedPreferences.getInstance()).getString(_kScrollMode) ?? 'horizontal';
+  Future<void> saveScrollMode(String mode) async => (await SharedPreferences.getInstance()).setString(_kScrollMode, mode);
+
+  Future<bool> getShowRibbon() async => (await SharedPreferences.getInstance()).getBool(_kShowRibbon) ?? true;
+  Future<void> saveShowRibbon(bool val) async => (await SharedPreferences.getInstance()).setBool(_kShowRibbon, val);
 
   Future<List<BookmarkItem>> getBookmarks() async {
-    final p = await SharedPreferences.getInstance();
-    final raw = p.getString(_kBookmarks);
+    final raw = (await SharedPreferences.getInstance()).getString(_kBookmarks);
     if (raw == null) return [];
     final list = json.decode(raw) as List;
     return list.map((e) => BookmarkItem.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<void> saveBookmarks(List<BookmarkItem> items) async {
-    final p = await SharedPreferences.getInstance();
-    await p.setString(_kBookmarks, json.encode(items.map((e) => e.toJson()).toList()));
+    await (await SharedPreferences.getInstance())
+        .setString(_kBookmarks, json.encode(items.map((e) => e.toJson()).toList()));
   }
 }

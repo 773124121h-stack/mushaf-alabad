@@ -16,7 +16,7 @@ def normalize_ar(text):
     return " ".join(t.split())
 
 def fetch_json(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "MushafAlAbadBuilder/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "MushafAlAbadBuilder/2.0"})
     for attempt in range(4):
         try:
             with urllib.request.urlopen(req, timeout=45) as resp:
@@ -52,5 +52,4 @@ for s_idx, surah in enumerate(uthmani):
 with open(OUT_FILE, "w", encoding="utf-8") as f:
     json.dump(pages, f, ensure_ascii=False, separators=(",", ":"))
 
-size_mb = os.path.getsize(OUT_FILE) / (1024 * 1024)
-print(f"Saved {OUT_FILE} ({size_mb:.2f} MB) covering {len(pages)} pages.")
+print(f"Saved {OUT_FILE} ({os.path.getsize(OUT_FILE)/(1024*1024):.2f} MB)")

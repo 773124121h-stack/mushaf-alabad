@@ -18,5 +18,3 @@ if os.path.exists(ICON) and os.path.exists(RES):
         os.makedirs(d, exist_ok=True)
         img.resize((sz, sz), Image.LANCZOS).save(os.path.join(d, "ic_launcher.png"), "PNG")
     print("Android launcher icons updated successfully.")
-else:
-    print("Icon or android res folder not found; skipping icon update.")

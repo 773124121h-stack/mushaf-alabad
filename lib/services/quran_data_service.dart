@@ -22,6 +22,14 @@ class AyahItem {
   });
 }
 
+class AyahBox {
+  final int surah;
+  final int ayah;
+  final List<Rect> rects; // normalized 0..1
+
+  AyahBox({required this.surah, required this.ayah, required this.rects});
+}
+
 class TafsirEdition {
   final String id;
   final String name;
@@ -30,7 +38,7 @@ class TafsirEdition {
 }
 
 const List<TafsirEdition> kTafsirEditions = [
-  TafsirEdition('ar.muyassar', 'التفسير الميسر (مدمج)', builtIn: true),
+  TafsirEdition('ar.muyassar', 'التفسير الميسر (مدمج دون إنترنت)', builtIn: true),
   TafsirEdition('ar.jalalayn', 'تفسير الجلالين'),
   TafsirEdition('ar.waseet', 'التفسير الوسيط لطنطاوي'),
   TafsirEdition('ar.baghawi', 'تفسير البغوي'),
@@ -43,10 +51,13 @@ class QuranDataService {
   QuranDataService._();
 
   final Map<int, List<AyahItem>> _pages = {};
+  final Map<int, List<AyahBox>> _coords = {};
   final List<AyahItem> _allAyahs = [];
   bool _loaded = false;
 
   static final RegExp _diacritics = RegExp(r'[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]');
+
+  static String stripDiacritics(String input) => input.replaceAll(_diacritics, '').trim();
 
   static String normalizeArabic(String input) {
     return input
@@ -82,14 +93,43 @@ class QuranDataService {
         }
         _pages[p] = items;
       });
-      _loaded = true;
-    } catch (_) {
-      _loaded = true;
-    }
+    } catch (_) {}
+
+    try {
+      final rawC = await rootBundle.loadString('assets/data/ayah_coords.json');
+      final Map<String, dynamic> decC = json.decode(rawC);
+      decC.forEach((pKey, list) {
+        final p = int.tryParse(pKey) ?? 1;
+        final boxes = <AyahBox>[];
+        for (final row in (list as List)) {
+          final rects = <Rect>[];
+          for (final r in (row['r'] as List)) {
+            rects.add(Rect.fromLTWH(
+              (r[0] as num).toDouble(),
+              (r[1] as num).toDouble(),
+              (r[2] as num).toDouble(),
+              (r[3] as num).toDouble(),
+            ));
+          }
+          boxes.add(AyahBox(surah: row['s'] as int, ayah: row['a'] as int, rects: rects));
+        }
+        _coords[p] = boxes;
+      });
+    } catch (_) {}
+
+    _loaded = true;
   }
 
   List<AyahItem> getPageAyahs(int page) => _pages[page] ?? const [];
+  List<AyahBox> getPageBoxes(int page) => _coords[page] ?? const [];
   List<AyahItem> get allAyahs => _allAyahs;
+
+  AyahItem? findAyah(int page, int surah, int ayah) {
+    for (final a in getPageAyahs(page)) {
+      if (a.surah == surah && a.ayah == ayah) return a;
+    }
+    return null;
+  }
 
   List<AyahItem> search(String query, {int limit = 80}) {
     final q = normalizeArabic(query);
@@ -104,14 +144,59 @@ class QuranDataService {
     return results;
   }
 
+  Future<File> _fullTafsirFile(String editionId) async {
+    final dir = await getApplicationDocumentsDirectory();
+    final d = Directory('${dir.path}/tafsir_full');
+    if (!await d.exists()) await d.create(recursive: true);
+    return File('${d.path}/$editionId.json');
+  }
+
+  Future<bool> isFullTafsirDownloaded(String editionId) async {
+    if (editionId == 'ar.muyassar') return true;
+    final f = await _fullTafsirFile(editionId);
+    return f.exists();
+  }
+
+  Future<void> downloadFullTafsir(String editionId) async {
+    if (editionId == 'ar.muyassar') return;
+    final resp = await http
+        .get(Uri.parse('https://api.alquran.cloud/v1/quran/$editionId'))
+        .timeout(const Duration(seconds: 60));
+    if (resp.statusCode != 200) throw Exception('تعذر تحميل التفسير');
+    final surahs = json.decode(resp.body)['data']['surahs'] as List;
+    final map = <String, String>{};
+    for (final s in surahs) {
+      final sNum = s['number'];
+      for (final a in (s['ayahs'] as List)) {
+        map['$sNum:${a['numberInSurah']}'] = a['text'].toString();
+      }
+    }
+    final f = await _fullTafsirFile(editionId);
+    await f.writeAsString(json.encode(map));
+  }
+
+  Future<void> deleteFullTafsir(String editionId) async {
+    final f = await _fullTafsirFile(editionId);
+    if (await f.exists()) await f.delete();
+  }
+
+  final Map<String, Map<String, String>> _memFullTafsir = {};
+
   Future<Map<String, String>> loadExtraTafsirForPage(int page, String editionId) async {
     if (editionId == 'ar.muyassar') {
-      final map = <String, String>{};
-      for (final a in getPageAyahs(page)) {
-        map['${a.surah}:${a.ayah}'] = a.muyassar;
-      }
-      return map;
+      return {for (final a in getPageAyahs(page)) '${a.surah}:${a.ayah}': a.muyassar};
     }
+    if (_memFullTafsir.containsKey(editionId)) {
+      return _memFullTafsir[editionId]!;
+    }
+    final fullFile = await _fullTafsirFile(editionId);
+    if (await fullFile.exists()) {
+      final decoded = json.decode(await fullFile.readAsString()) as Map<String, dynamic>;
+      final m = decoded.map((k, v) => MapEntry(k, v.toString()));
+      _memFullTafsir[editionId] = m;
+      return m;
+    }
+    // Page-level online fallback + cache
     final dir = await getApplicationDocumentsDirectory();
     final cacheDir = Directory('${dir.path}/tafsir/$editionId');
     if (!await cacheDir.exists()) await cacheDir.create(recursive: true);
@@ -123,15 +208,11 @@ class QuranDataService {
     final resp = await http
         .get(Uri.parse('https://api.alquran.cloud/v1/page/$page/$editionId'))
         .timeout(const Duration(seconds: 20));
-    if (resp.statusCode != 200) {
-      throw Exception('تعذر تحميل التفسير، تحقق من الإنترنت');
-    }
+    if (resp.statusCode != 200) throw Exception('تحقق من الإنترنت أو نزّل التفسير مسبقاً');
     final data = json.decode(resp.body)['data']['ayahs'] as List;
     final map = <String, String>{};
     for (final a in data) {
-      final s = a['surah']['number'];
-      final n = a['numberInSurah'];
-      map['$s:$n'] = a['text'].toString();
+      map['${a['surah']['number']}:${a['numberInSurah']}'] = a['text'].toString();
     }
     await file.writeAsString(json.encode(map));
     return map;
