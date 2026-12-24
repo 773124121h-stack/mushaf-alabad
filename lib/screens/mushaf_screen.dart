@@ -12,6 +12,7 @@ import '../services/quran_data_service.dart';
 import '../services/storage_service.dart';
 import '../services/page_image_service.dart';
 import 'khatm_dua_screen.dart';
+import 'handwritten_extra_screen.dart';
 import 'virtues_screen.dart';
 import 'audio_download_screen.dart';
 
@@ -52,6 +53,7 @@ class _MushafScreenState extends State<MushafScreen> {
   AyahItem? _playingAyahItem;
   bool _programmaticTurn = false;
   Timer? _scrollAudioDebounce;
+  bool _playingBasmalahFirst = false;
   int _currentRepeatDone = 0;
   StreamSubscription? _completeSub;
 
@@ -203,24 +205,30 @@ class _MushafScreenState extends State<MushafScreen> {
     }
   }
 
-  Future<void> _playFromAyahIndex(int idx) async {
+  Future<void> _playFromAyahIndex(int idx, {bool skipBasmalah = false}) async {
     if (_pageAyahs.isEmpty || idx < 0 || idx >= _pageAyahs.length) return;
     final item = _pageAyahs[idx];
+    final bool needBasmalah = !skipBasmalah && item.ayah == 1 && item.surah != 1 && item.surah != 9;
     setState(() {
       _isPlaying = true;
       _playingIndex = idx;
       _playingAyahItem = item;
+      _playingBasmalahFirst = needBasmalah;
       _currentRepeatDone = 0;
       if (_hifzMaskMode) {
         _revealedAyahKeys.add(_ayahKey(item.surah, item.ayah));
       }
     });
-    final err = await _audio.playAyah(item);
+    final AyahItem toPlay = needBasmalah
+        ? AyahItem(surah: 1, ayah: 1, page: 1, text: 'بسم الله الرحمن الرحيم', clean: 'بسم الله الرحمن الرحيم', muyassar: '')
+        : item;
+    final err = await _audio.playAyah(toPlay);
     if (err != null && mounted) {
       setState(() {
         _isPlaying = false;
         _playingIndex = -1;
         _playingAyahItem = null;
+        _playingBasmalahFirst = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
     }
@@ -228,12 +236,20 @@ class _MushafScreenState extends State<MushafScreen> {
 
   Future<void> _handleAyahFinished() async {
     if (!_isPlaying || !mounted) return;
+    if (_playingBasmalahFirst) {
+      _playingBasmalahFirst = false;
+      if (_playingIndex >= 0 && _playingIndex < _pageAyahs.length) {
+        await _playFromAyahIndex(_playingIndex, skipBasmalah: true);
+      }
+      return;
+    }
     _currentRepeatDone++;
     if (_currentRepeatDone < _audio.repeatCount) {
       await _audio.playAyah(_pageAyahs[_playingIndex]);
       return;
     }
     _currentRepeatDone = 0;
+    if (_selectedAyah != null) setState(() => _selectedAyah = null);
     if (_playingIndex + 1 < _pageAyahs.length) {
       await _playFromAyahIndex(_playingIndex + 1);
     } else if (_currentPage < 604) {
@@ -1152,9 +1168,80 @@ class _MushafScreenState extends State<MushafScreen> {
                 },
               ),
             _DrawerTile(icon: Icons.menu_book, title: 'التفاسير وتنزيلها', onTap: () { Navigator.pop(context); _openTafsirSheet(); }),
-            _DrawerTile(icon: Icons.volunteer_activism, title: 'دعاء ختم القرآن', onTap: () {
+            _DrawerTile(icon: Icons.volunteer_activism, title: 'دعاء ختم القرآن (بخط الكاتب)', onTap: () {
               Navigator.pop(context);
-              Navigator.push(context, MaterialPageRoute(builder: (_) => KhatmDuaScreen(readingTheme: _readingTheme)));
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => HandwrittenExtraScreen(
+                    title: 'دعاء ختم القرآن الكريم',
+                    fileNames: const ['pdf_610.webp', 'pdf_611.webp'],
+                    readingTheme: _readingTheme,
+                    textFallbackAction: IconButton(
+                      tooltip: 'عرض النص المقروء',
+                      icon: const Icon(Icons.article_outlined),
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => KhatmDuaScreen(readingTheme: _readingTheme)),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              );
+            }),
+            _DrawerTile(icon: Icons.auto_awesome, title: 'أسماء الله الحسنى (بخط الكاتب)', onTap: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => HandwrittenExtraScreen(
+                    title: 'أسماء الله الحسنى',
+                    fileNames: const ['pdf_612.webp'],
+                    readingTheme: _readingTheme,
+                  ),
+                ),
+              );
+            }),
+            _DrawerTile(icon: Icons.info_outline, title: 'تعريف بمصحف العابد وروايته', onTap: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => HandwrittenExtraScreen(
+                    title: 'تعريف بمصحف العابد وروايته',
+                    fileNames: const ['pdf_616.webp', 'pdf_613.webp'],
+                    readingTheme: _readingTheme,
+                  ),
+                ),
+              );
+            }),
+            _DrawerTile(icon: Icons.rule, title: 'اصطلاحات الضبط وعلامات الوقف', onTap: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => HandwrittenExtraScreen(
+                    title: 'اصطلاحات الضبط وعلامات الوقف',
+                    fileNames: const ['pdf_614.webp'],
+                    readingTheme: _readingTheme,
+                  ),
+                ),
+              );
+            }),
+            _DrawerTile(icon: Icons.list_alt, title: 'فهرس السور المصوّر (بخط الكاتب)', onTap: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => HandwrittenExtraScreen(
+                    title: 'فهرس أسماء السور والمكي والمدني',
+                    fileNames: const ['pdf_615.webp'],
+                    readingTheme: _readingTheme,
+                  ),
+                ),
+              );
             }),
             _DrawerTile(icon: Icons.favorite_outline, title: 'فضل قراءة القرآن', onTap: () {
               Navigator.pop(context);
@@ -1404,28 +1491,28 @@ class _MushafScreenState extends State<MushafScreen> {
     );
 
     if (continuous) {
-      // قصّ الهامش والفاصل العلوي والسفلي تماماً (y: 0.132..0.868) لتلتحم السطور كأنها سطر بعد سطر
-      // مع التحام الإطار الجانبي بسلاسة، وعند إخفاء النقش يختفي الإطار الجانبي أيضاً
       final bool isOpening = pageNum == 1 || pageNum == 2;
-      if (isOpening) {
-        return pageStack;
-      }
-      final double wFactor = _hideBorder ? 0.652 : 0.760;
-      final double hFactor = 0.736;
+      if (isOpening) return pageStack;
+      final box = QuranDataService.instance.getPageInnerBox(pageNum);
+      // قصّ دقيق حسب الإطار الفعلي لكل صفحة (بدون أي اقتصاص للحافة اليمين أو اليسار)
+      final double left = _hideBorder ? (box.left - 0.005).clamp(0.0, 0.4) : (box.left - 0.056).clamp(0.0, 0.4);
+      final double right = _hideBorder ? (box.right + 0.005).clamp(0.6, 1.0) : (box.right + 0.056).clamp(0.6, 1.0);
+      final double top = box.top.clamp(0.05, 0.3);
+      final double bottom = box.bottom.clamp(0.7, 0.95);
+      final double wf = (right - left).clamp(0.4, 1.0);
+      final double hf = (bottom - top).clamp(0.4, 1.0);
+      final double ax = wf >= 0.999 ? 0.0 : ((2.0 * left) / (1.0 - wf)) - 1.0;
+      final double ay = hf >= 0.999 ? 0.0 : ((2.0 * top) / (1.0 - hf)) - 1.0;
       return SizedBox(
         width: MediaQuery.of(context).size.width,
         child: FittedBox(
           fit: BoxFit.fitWidth,
           child: ClipRect(
             child: Align(
-              alignment: const Alignment(0.015, 0.002),
-              widthFactor: wFactor,
-              heightFactor: hFactor,
-              child: SizedBox(
-                width: 1000,
-                height: 1400,
-                child: pageStack,
-              ),
+              alignment: Alignment(ax.clamp(-1.0, 1.0), ay.clamp(-1.0, 1.0)),
+              widthFactor: wf,
+              heightFactor: hf,
+              child: SizedBox(width: 1000, height: 1400, child: pageStack),
             ),
           ),
         ),
@@ -1433,30 +1520,49 @@ class _MushafScreenState extends State<MushafScreen> {
     }
 
     if (_hideBorder) {
-      // وضع النقر المزدوج (ملء شاشة الهاتف بالكامل من الرأس إلى الأسفل بدون أي نقش أو إطار)
       final bool isOpening = pageNum == 1 || pageNum == 2;
-      final double wFactor = isOpening ? 0.48 : 0.652;
-      final double hFactor = isOpening ? 0.38 : 0.740;
+      final box = QuranDataService.instance.getPageInnerBox(pageNum);
+      final double left = (box.left - 0.006).clamp(0.0, 0.45);
+      final double right = (box.right + 0.006).clamp(0.55, 1.0);
+      final double top = (box.top - 0.004).clamp(0.0, 0.45);
+      final double bottom = (box.bottom + 0.004).clamp(0.55, 1.0);
+      final double wf = (right - left).clamp(0.35, 1.0);
+      final double hf = (bottom - top).clamp(0.35, 1.0);
+      final double ax = wf >= 0.999 ? 0.0 : ((2.0 * left) / (1.0 - wf)) - 1.0;
+      final double ay = hf >= 0.999 ? 0.0 : ((2.0 * top) / (1.0 - hf)) - 1.0;
+      final Widget cropped = ClipRect(
+        child: Align(
+          alignment: Alignment(ax.clamp(-1.0, 1.0), ay.clamp(-1.0, 1.0)),
+          widthFactor: wf,
+          heightFactor: hf,
+          child: SizedBox(width: 1000, height: 1400, child: pageStack),
+        ),
+      );
+      if (_splitTafsirMode) {
+        return SingleChildScrollView(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(context).size.height * 0.40),
+          child: SizedBox(
+            width: MediaQuery.of(context).size.width,
+            child: FittedBox(fit: BoxFit.fitWidth, child: cropped),
+          ),
+        );
+      }
       return InteractiveViewer(
         minScale: 1.0,
         maxScale: 3.0,
         child: SizedBox.expand(
           child: FittedBox(
-            fit: BoxFit.fill,
-            child: ClipRect(
-              child: Align(
-                alignment: const Alignment(0.015, 0.002),
-                widthFactor: wFactor,
-                heightFactor: hFactor,
-                child: SizedBox(
-                  width: 1000,
-                  height: 1400,
-                  child: pageStack,
-                ),
-              ),
-            ),
+            fit: isOpening ? BoxFit.contain : BoxFit.fill,
+            child: cropped,
           ),
         ),
+      );
+    }
+
+    if (_splitTafsirMode) {
+      return SingleChildScrollView(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(context).size.height * 0.40),
+        child: pageStack,
       );
     }
 
@@ -1485,58 +1591,64 @@ class _MushafScreenState extends State<MushafScreen> {
             : SafeArea(
           child: Stack(
             children: [
-              Column(
-                children: [
-                  Expanded(
-                    flex: _splitTafsirMode ? 6 : 10,
-                    child: _scrollMode == 'vertical_continuous'
-                        ? NotificationListener<ScrollNotification>(
-                            onNotification: (n) {
-                              if (n is ScrollUpdateNotification && _continuousScroll.hasClients) {
-                                final pageH = MediaQuery.of(context).size.width * (_hideBorder ? 1.585 : 1.356);
-                                if (pageH > 0) {
-                                  final est = ((_continuousScroll.offset + pageH * 0.4) / pageH).floor() + 1;
-                                  if (est >= 1 && est <= 604 && est != _currentPage) {
-                                    setState(() {
-                                      _currentPage = est;
-                                      _loadPageMeta(est);
-                                    });
-                                    _storage.saveLastPage(est);
-                                    if (_isPlaying && !_programmaticTurn) {
-                                      _scrollAudioDebounce?.cancel();
-                                      _scrollAudioDebounce = Timer(const Duration(milliseconds: 400), () {
-                                        if (mounted && _isPlaying && _pageAyahs.isNotEmpty) {
-                                          final alreadyOnPage = _playingAyahItem != null && _playingAyahItem!.page == _currentPage;
-                                          if (!alreadyOnPage) _playFromAyahIndex(0);
-                                        }
-                                      });
+              Positioned.fill(
+                child: _scrollMode == 'vertical_continuous'
+                    ? NotificationListener<ScrollNotification>(
+                        onNotification: (n) {
+                          if (n is ScrollUpdateNotification && _continuousScroll.hasClients) {
+                            final pageH = MediaQuery.of(context).size.width * (_hideBorder ? 1.585 : 1.356);
+                            if (pageH > 0) {
+                              final est = ((_continuousScroll.offset + pageH * 0.4) / pageH).floor() + 1;
+                              if (est >= 1 && est <= 604 && est != _currentPage) {
+                                setState(() {
+                                  _currentPage = est;
+                                  _loadPageMeta(est);
+                                });
+                                _storage.saveLastPage(est);
+                                if (_isPlaying && !_programmaticTurn) {
+                                  _scrollAudioDebounce?.cancel();
+                                  _scrollAudioDebounce = Timer(const Duration(milliseconds: 400), () {
+                                    if (mounted && _isPlaying && _pageAyahs.isNotEmpty) {
+                                      final alreadyOnPage = _playingAyahItem != null && _playingAyahItem!.page == _currentPage;
+                                      if (!alreadyOnPage) _playFromAyahIndex(0);
                                     }
-                                  }
+                                  });
                                 }
                               }
-                              return false;
-                            },
-                            child: ListView.builder(
-                              controller: _continuousScroll,
-                              itemCount: 604,
-                              itemBuilder: (_, idx) => _buildPageCard(idx + 1, filter, playingAyah, continuous: true),
-                            ),
-                          )
-                        : PageView.builder(
-                            controller: _pageController,
-                            scrollDirection: _scrollMode == 'vertical_page' ? Axis.vertical : Axis.horizontal,
-                            itemCount: 604,
-                            onPageChanged: _onPageChanged,
-                            itemBuilder: (_, idx) => _buildPageCard(idx + 1, filter, playingAyah, continuous: false),
-                          ),
-                  ),
-                  if (_splitTafsirMode)
-                    Expanded(
-                      flex: 4,
-                      child: _buildSplitTafsirPanel(_selectedAyah ?? playingAyah),
-                    ),
-                ],
+                            }
+                          }
+                          return false;
+                        },
+                        child: ListView.builder(
+                          controller: _continuousScroll,
+                          padding: _splitTafsirMode
+                              ? EdgeInsets.only(bottom: MediaQuery.of(context).size.height * 0.40)
+                              : EdgeInsets.zero,
+                          itemCount: 604,
+                          itemBuilder: (_, idx) => _buildPageCard(idx + 1, filter, playingAyah, continuous: true),
+                        ),
+                      )
+                    : PageView.builder(
+                        controller: _pageController,
+                        scrollDirection: _scrollMode == 'vertical_page' ? Axis.vertical : Axis.horizontal,
+                        itemCount: 604,
+                        onPageChanged: _onPageChanged,
+                        itemBuilder: (_, idx) => _buildPageCard(idx + 1, filter, playingAyah, continuous: false),
+                      ),
               ),
+
+              // لوحة التفسير العائمة فوق أسفل الصفحة دون ضغط أو تصغير حجم صفحة المصحف
+              if (_splitTafsirMode)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: MediaQuery.of(context).size.height * 0.36,
+                  child: Material(
+                    elevation: 14,
+                    child: _buildSplitTafsirPanel(_selectedAyah ?? playingAyah),
+                  ),
+                ),
 
               // Auto-scroll controls in continuous vertical mode
               if (_scrollMode == 'vertical_continuous' && _showBars)

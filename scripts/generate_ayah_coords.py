@@ -7,6 +7,7 @@ from PIL import Image
 PAGES_DIR = "assets/pages"
 QURAN_DATA = "assets/data/quran_data.json"
 OUT_COORDS = "assets/data/ayah_coords.json"
+OUT_BOXES = "assets/data/page_boxes.json"
 
 
 def find_inner_box(arr, page_num):
@@ -15,7 +16,6 @@ def find_inner_box(arr, page_num):
     gray = arr.mean(axis=2)
     dark = gray < 180
 
-    # Special ornate opening pages 1 & 2 (Al-Fatihah & Al-Baqarah start)
     if page_num in (1, 2):
         mid_col = dark[int(h * 0.36):int(h * 0.62), :].mean(axis=0)
         mid_row = dark[:, int(w * 0.34):int(w * 0.66)].mean(axis=1)
@@ -23,44 +23,41 @@ def find_inner_box(arr, page_num):
         x1 = int(w * 0.25)
         for x in range(cx, int(w * 0.14), -1):
             if mid_col[x] > 0.55:
-                x1 = x + 6
+                x1 = x + 4
                 break
         x2 = int(w * 0.75)
         for x in range(cx, int(w * 0.86)):
             if mid_col[x] > 0.55:
-                x2 = x - 6
+                x2 = x - 4
                 break
         y1 = int(h * 0.31)
         for y in range(cy, int(h * 0.22), -1):
             if mid_row[y] > 0.55:
-                y1 = y + 6
+                y1 = y + 4
                 break
         y2 = int(h * 0.68)
         for y in range(cy, int(h * 0.80)):
             if mid_row[y] > 0.55:
-                y2 = y - 6
+                y2 = y - 4
                 break
         return x1, y1, x2, y2
 
-    # Standard pages 3..604:
-    # Ornamental border is strictly inside:
-    #   left: x in [8%..22%], right: x in [78%..92%]
-    #   top:  y in [7%..15.5%], bottom: y in [84.5%..93%]
     mid_col = dark[int(h * 0.22):int(h * 0.78), :].mean(axis=0)
     mid_row = dark[:, int(w * 0.24):int(w * 0.76)].mean(axis=1)
 
-    l_band = np.where(mid_col[int(w * 0.08):int(w * 0.22)] > 0.55)[0]
-    r_band = np.where(mid_col[int(w * 0.78):int(w * 0.92)] > 0.55)[0]
-    t_band = np.where(mid_row[int(h * 0.07):int(h * 0.155)] > 0.55)[0]
-    b_band = np.where(mid_row[int(h * 0.845):int(h * 0.93)] > 0.55)[0]
+    l_band = np.where(mid_col[int(w * 0.08):int(w * 0.23)] > 0.55)[0]
+    r_band = np.where(mid_col[int(w * 0.77):int(w * 0.92)] > 0.55)[0]
+    t_band = np.where(mid_row[int(h * 0.07):int(h * 0.16)] > 0.55)[0]
+    b_band = np.where(mid_row[int(h * 0.84):int(h * 0.93)] > 0.55)[0]
 
-    x1 = (int(w * 0.08) + int(l_band[-1]) + 4) if len(l_band) else int(w * 0.186)
-    x2 = (int(w * 0.78) + int(r_band[0]) - 4) if len(r_band) else int(w * 0.830)
-    y1 = (int(h * 0.07) + int(t_band[-1]) + 4) if len(t_band) else int(h * 0.134)
-    y2 = (int(h * 0.845) + int(b_band[0]) - 4) if len(b_band) else int(h * 0.870)
+    # Tight inner edge of the ornamental frame (1px inset keeps 100% of edge calligraphy unclipped!)
+    x1 = (int(w * 0.08) + int(l_band[-1]) + 2) if len(l_band) else int(w * 0.180)
+    x2 = (int(w * 0.77) + int(r_band[0]) - 2) if len(r_band) else int(w * 0.830)
+    y1 = (int(h * 0.07) + int(t_band[-1]) + 2) if len(t_band) else int(h * 0.132)
+    y2 = (int(h * 0.84) + int(b_band[0]) - 2) if len(b_band) else int(h * 0.870)
 
     if x2 - x1 < w * 0.50 or y2 - y1 < h * 0.55:
-        return int(w * 0.186), int(h * 0.134), int(w * 0.830), int(h * 0.870)
+        return int(w * 0.180), int(h * 0.132), int(w * 0.830), int(h * 0.870)
     return x1, y1, x2, y2
 
 
@@ -144,7 +141,6 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
             continue
         pr, pg, pb = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
         pgray = (pr + pg + pb) / 3.0
-        # Ayah rosette has BLACK outer diamond ring + RED inner arc + WHITE numeral center
         dark_neutral = (pgray < 85) & ((pr - pg) < 22)
         red_px = (pr > 90) & (pr - pg > 30) & (pr - pb > 30)
         cy1, cy2 = max(0, patch.shape[0] // 2 - 8), min(patch.shape[0], patch.shape[0] // 2 + 8)
@@ -153,7 +149,6 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
         if dark_neutral.mean() >= 0.08 and red_px.mean() >= 0.04 and center_white >= 0.15:
             raw.append((float(mx), float(my)))
 
-    # Merge left+right crimson arcs of the same rosette (typically 25-36px apart horizontally)
     merged = []
     for mx, my in raw:
         found = False
@@ -165,7 +160,6 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
         if not found:
             merged.append((mx, my, 1))
 
-    # Assign each rosette to its nearest text line & sort RTL (line asc, x desc)
     assigned = []
     for mx, my, _ in merged:
         best_li = None
@@ -183,7 +177,6 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
 
 
 def match_rosettes_dp(exp_ends, ros_positions, line_w):
-    """Monotonic DP matching expected Ayah end positions (len N) to detected rosettes (len M)."""
     n = len(exp_ends)
     m = len(ros_positions)
     if n == 0 or m == 0:
@@ -260,43 +253,10 @@ def linear_span_to_rects(start_pos, end_pos, lines, x1, x2, w, h):
     return rects
 
 
-def build_rects_for_page(page_num, ayahs, img_path):
-    if not ayahs:
-        return [], 0, 0
-    if os.path.exists(img_path):
-        img = Image.open(img_path).convert("RGB")
-        arr = np.array(img)
-        h, w, _ = arr.shape
-        x1, y1, x2, y2 = find_inner_box(arr, page_num)
-        banners = detect_gold_banners(arr, x1, y1, x2, y2)
-        n_rows = 7 if page_num in (1, 2) else 15
-        step = (y2 - y1) / float(n_rows)
-        all_rows = [(int(y1 + i * step), int(y1 + (i + 1) * step)) for i in range(n_rows)]
-        # Exclude golden Surah banner rows (and Basmalah row immediately below non-Tawbah banners)
-        lines = []
-        skip_next_basmalah = False
-        has_new_surah_with_basmalah = any(a["a"] == 1 and a["s"] not in (1, 9) for a in ayahs)
-        for ly1, ly2 in all_rows:
-            cy = (ly1 + ly2) / 2.0
-            in_banner = any(by1 - 6 <= cy <= by2 + 6 for by1, by2 in banners)
-            if in_banner:
-                if has_new_surah_with_basmalah:
-                    skip_next_basmalah = True
-                continue
-            if skip_next_basmalah:
-                skip_next_basmalah = False
-                continue
-            lines.append((ly1, ly2))
-        if len(lines) < 2:
-            lines = all_rows
-        rosettes = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines)
-    else:
-        w, h = 1000, 1400
-        x1, y1, x2, y2 = 186, 187, 830, 1218
-        step = (y2 - y1) / 15.0
-        lines = [(int(y1 + i * step), int(y1 + (i + 1) * step)) for i in range(15)]
-        rosettes = []
-
+def layout_section(ayahs, lines, rosettes, x1, x2, w, h):
+    """Layout a single Surah section (bounded strictly within its own lines & rosettes)."""
+    if not ayahs or not lines:
+        return [], 0
     line_w = float(x2 - x1)
     total_w = len(lines) * line_w
 
@@ -308,7 +268,6 @@ def build_rects_for_page(page_num, ayahs, img_path):
         acc += (L / total_chars) * total_w
         exp_ends.append(acc)
 
-    # Rosette left-edge position on RTL linear track (center - 22px covers the rosette cleanly)
     ros_positions = []
     for li, mx, my in rosettes:
         pos = li * line_w + (x2 - max(x1, mx - 22.0))
@@ -356,8 +315,92 @@ def build_rects_for_page(page_num, ayahs, img_path):
         rem = line_w - (cur_start % line_w)
         if rem < 28.0 and cur_start + rem < total_w:
             cur_start += rem
+    return out, len(matches)
 
-    return out, len(matches), n
+
+def build_rects_for_page(page_num, ayahs, img_path):
+    default_box = [0.180, 0.132, 0.830, 0.870]
+    if not ayahs:
+        return [], default_box, 0, 0
+
+    if os.path.exists(img_path):
+        img = Image.open(img_path).convert("RGB")
+        arr = np.array(img)
+        h, w, _ = arr.shape
+        x1, y1, x2, y2 = find_inner_box(arr, page_num)
+        banners = detect_gold_banners(arr, x1, y1, x2, y2)
+    else:
+        arr = None
+        w, h = 1000, 1400
+        x1, y1, x2, y2 = 180, 185, 830, 1218
+        banners = []
+
+    box_norm = [round(x1 / w, 4), round(y1 / h, 4), round(x2 / w, 4), round(y2 / h, 4)]
+
+    n_rows = 7 if page_num in (1, 2) else 15
+    step = (y2 - y1) / float(n_rows)
+    all_rows = [(int(y1 + i * step), int(y1 + (i + 1) * step)) for i in range(n_rows)]
+
+    # Group ayahs by Surah in reading order
+    surah_groups = []
+    for a in ayahs:
+        if not surah_groups or surah_groups[-1][0]["s"] != a["s"]:
+            surah_groups.append([a])
+        else:
+            surah_groups[-1].append(a)
+
+    # Split rows into sections separated by golden Surah banners!
+    # Each banner starts a new section (skipping the banner row + Basmalah row if Surah not 1 or 9)
+    if arr is not None and len(banners) > 0 and len(surah_groups) > 1:
+        row_sections = [[]]
+        skip_basmalah = False
+        sec_idx = 0
+        for ly1, ly2 in all_rows:
+            cy = (ly1 + ly2) / 2.0
+            in_banner = any(by1 - 6 <= cy <= by2 + 6 for by1, by2 in banners)
+            if in_banner:
+                if row_sections[-1]:
+                    row_sections.append([])
+                    sec_idx += 1
+                # Check if the upcoming surah group has Basmalah
+                if sec_idx < len(surah_groups) and surah_groups[sec_idx][0]["a"] == 1 and surah_groups[sec_idx][0]["s"] not in (1, 9):
+                    skip_basmalah = True
+                continue
+            if skip_basmalah:
+                skip_basmalah = False
+                continue
+            row_sections[-1].append((ly1, ly2))
+
+        if len(row_sections) == len(surah_groups) and all(len(rs) >= 1 for rs in row_sections):
+            out = []
+            snapped_total = 0
+            for grp, sec_lines in zip(surah_groups, row_sections):
+                sec_ros = detect_ayah_rosettes(arr, x1, y1, x2, y2, sec_lines)
+                sec_out, sec_snapped = layout_section(grp, sec_lines, sec_ros, x1, x2, w, h)
+                out.extend(sec_out)
+                snapped_total += sec_snapped
+            return out, box_norm, snapped_total, len(ayahs)
+
+    # Standard single-surah page (or single banner at top of page)
+    lines = []
+    skip_next_basmalah = False
+    has_new_surah_with_basmalah = any(a["a"] == 1 and a["s"] not in (1, 9) for a in ayahs)
+    for ly1, ly2 in all_rows:
+        cy = (ly1 + ly2) / 2.0
+        if any(by1 - 6 <= cy <= by2 + 6 for by1, by2 in banners):
+            if has_new_surah_with_basmalah:
+                skip_next_basmalah = True
+            continue
+        if skip_next_basmalah:
+            skip_next_basmalah = False
+            continue
+        lines.append((ly1, ly2))
+    if len(lines) < 2:
+        lines = all_rows
+
+    rosettes = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines) if arr is not None else []
+    out, snapped = layout_section(ayahs, lines, rosettes, x1, x2, w, h)
+    return out, box_norm, snapped, len(ayahs)
 
 
 def main():
@@ -365,6 +408,7 @@ def main():
         qdata = json.load(f)
 
     coords = {}
+    boxes = {}
     total_snapped = 0
     total_ayahs = 0
     exact_pages = 0
@@ -372,8 +416,9 @@ def main():
         p_str = str(p)
         img_path = os.path.join(PAGES_DIR, f"{p:03d}.webp")
         ayahs = qdata.get(p_str, [])
-        rects, snapped, cnt = build_rects_for_page(p, ayahs, img_path)
+        rects, box_norm, snapped, cnt = build_rects_for_page(p, ayahs, img_path)
         coords[p_str] = rects
+        boxes[p_str] = box_norm
         total_snapped += snapped
         total_ayahs += cnt
         if cnt > 0 and snapped == cnt:
@@ -383,8 +428,10 @@ def main():
 
     with open(OUT_COORDS, "w", encoding="utf-8") as f:
         json.dump(coords, f, separators=(",", ":"))
+    with open(OUT_BOXES, "w", encoding="utf-8") as f:
+        json.dump(boxes, f, separators=(",", ":"))
     pct = 100.0 * total_snapped / max(total_ayahs, 1)
-    print(f"Saved {OUT_COORDS} ({os.path.getsize(OUT_COORDS)/(1024*1024):.2f} MB) | Exact pages: {exact_pages}/604 | Snapped ayahs: {total_snapped}/{total_ayahs} ({pct:.1f}%)")
+    print(f"Saved {OUT_COORDS} + {OUT_BOXES} | Exact pages: {exact_pages}/604 | Snapped ayahs: {total_snapped}/{total_ayahs} ({pct:.1f}%)")
 
 
 if __name__ == "__main__":

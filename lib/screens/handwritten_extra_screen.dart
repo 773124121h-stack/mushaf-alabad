@@ -1,0 +1,155 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+
+class HandwrittenExtraScreen extends StatelessWidget {
+  final String title;
+  final List<String> fileNames; // e.g. ['pdf_610.webp', 'pdf_611.webp']
+  final String readingTheme;
+  final Widget? textFallbackAction;
+
+  const HandwrittenExtraScreen({
+    super.key,
+    required this.title,
+    required this.fileNames,
+    required this.readingTheme,
+    this.textFallbackAction,
+  });
+
+  ColorFilter? _filter() {
+    if (readingTheme == 'night') {
+      return const ColorFilter.matrix([
+        -0.90, 0, 0, 0, 238,
+        0, -0.90, 0, 0, 234,
+        0, 0, -0.88, 0, 224,
+        0, 0, 0, 1, 0,
+      ]);
+    }
+    if (readingTheme == 'sepia') {
+      return const ColorFilter.matrix([
+        0.96, 0, 0, 0, 0,
+        0, 0.92, 0, 0, 0,
+        0, 0, 0.80, 0, 0,
+        0, 0, 0, 1, 0,
+      ]);
+    }
+    if (readingTheme == 'mint') {
+      return const ColorFilter.matrix([
+        0.88, 0, 0, 0, 0,
+        0, 0.96, 0, 0, 0,
+        0, 0, 0.90, 0, 0,
+        0, 0, 0, 1, 0,
+      ]);
+    }
+    return null;
+  }
+
+  Color _bgColor() {
+    switch (readingTheme) {
+      case 'night':
+        return const Color(0xFF121413);
+      case 'sepia':
+        return const Color(0xFFF3EAD8);
+      case 'mint':
+        return const Color(0xFFE7F3EA);
+      default:
+        return Colors.white;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filter = _filter();
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: _bgColor(),
+        appBar: AppBar(
+          backgroundColor: const Color(0xFF0B3B2E),
+          foregroundColor: const Color(0xFFE5C158),
+          title: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          actions: textFallbackAction != null ? [textFallbackAction!] : null,
+        ),
+        body: InteractiveViewer(
+          minScale: 1.0,
+          maxScale: 4.0,
+          child: ListView.builder(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            itemCount: fileNames.length,
+            itemBuilder: (_, i) => _ExtraPageTile(fileName: fileNames[i], filter: filter),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ExtraPageTile extends StatelessWidget {
+  final String fileName;
+  final ColorFilter? filter;
+  const _ExtraPageTile({required this.fileName, required this.filter});
+
+  static const _cdnBase = 'https://cdn.jsdelivr.net/gh/773124121h-stack/mushaf-alabad@main/assets/extras';
+  static const _rawBase = 'https://raw.githubusercontent.com/773124121h-stack/mushaf-alabad/main/assets/extras';
+
+  Future<ImageProvider?> _resolve() async {
+    final assetPath = 'assets/extras/$fileName';
+    try {
+      await rootBundle.load(assetPath);
+      return AssetImage(assetPath);
+    } catch (_) {}
+
+    final dir = await getApplicationDocumentsDirectory();
+    final cacheDir = Directory('${dir.path}/extras_cache');
+    if (!await cacheDir.exists()) await cacheDir.create(recursive: true);
+    final f = File('${cacheDir.path}/$fileName');
+    if (await f.exists()) return FileImage(f);
+
+    for (final base in [_cdnBase, _rawBase]) {
+      try {
+        final resp = await http.get(Uri.parse('$base/$fileName')).timeout(const Duration(seconds: 20));
+        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+          await f.writeAsBytes(resp.bodyBytes);
+          return FileImage(f);
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<ImageProvider?>(
+      future: _resolve(),
+      builder: (_, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const SizedBox(
+            height: 360,
+            child: Center(child: CircularProgressIndicator(color: Color(0xFF0B3B2E))),
+          );
+        }
+        final prov = snap.data;
+        if (prov == null) {
+          return const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(
+              child: Text(
+                'لم يتم العثور على الصفحة المخطوطة بعد.\nارفع مجلد assets/extras ثم أعد المحاولة.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey),
+              ),
+            ),
+          );
+        }
+        Widget img = Image(image: prov, fit: BoxFit.fitWidth);
+        if (filter != null) img = ColorFiltered(colorFilter: filter!, child: img);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: img,
+        );
+      },
+    );
+  }
+}

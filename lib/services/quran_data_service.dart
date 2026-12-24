@@ -52,6 +52,7 @@ class QuranDataService {
 
   final Map<int, List<AyahItem>> _pages = {};
   final Map<int, List<AyahBox>> _coords = {};
+  final Map<int, Rect> _pageBoxes = {};
   final List<AyahItem> _allAyahs = [];
   bool _loaded = false;
 
@@ -117,11 +118,29 @@ class QuranDataService {
       });
     } catch (_) {}
 
+    try {
+      final rawB = await rootBundle.loadString('assets/data/page_boxes.json');
+      final Map<String, dynamic> decB = json.decode(rawB);
+      decB.forEach((pKey, arr) {
+        final p = int.tryParse(pKey) ?? 1;
+        final l = (arr as List);
+        if (l.length == 4) {
+          _pageBoxes[p] = Rect.fromLTRB(
+            (l[0] as num).toDouble(),
+            (l[1] as num).toDouble(),
+            (l[2] as num).toDouble(),
+            (l[3] as num).toDouble(),
+          );
+        }
+      });
+    } catch (_) {}
+
     _loaded = true;
   }
 
   List<AyahItem> getPageAyahs(int page) => _pages[page] ?? const [];
   List<AyahBox> getPageBoxes(int page) => _coords[page] ?? const [];
+  Rect getPageInnerBox(int page) => _pageBoxes[page] ?? const Rect.fromLTRB(0.180, 0.132, 0.830, 0.870);
   List<AyahItem> get allAyahs => _allAyahs;
 
   AyahItem? findAyah(int page, int surah, int ayah) {

@@ -75,14 +75,14 @@ jobs:
           sed -i '/assets\/pages\//d' pubspec.yaml
           flutter pub get
           flutter build apk --release --split-per-abi
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk Mushaf-AlAbad-v3_5-LITE-arm64.apk
-          ls -lh Mushaf-AlAbad-v3_5-LITE-arm64.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk Mushaf-AlAbad-v3_7-LITE-arm64.apk
+          ls -lh Mushaf-AlAbad-v3_7-LITE-arm64.apk
 
       - name: Upload LITE APK Artifact (~22MB)
         uses: actions/upload-artifact@v4
         with:
-          name: Mushaf-AlAbad-V3_5-LITE-22MB
-          path: Mushaf-AlAbad-v3_5-LITE-arm64.apk
+          name: Mushaf-AlAbad-V3_7-LITE-22MB
+          path: Mushaf-AlAbad-v3_7-LITE-arm64.apk
           retention-days: 30
 
       - name: Build FULL Offline APK (125MB - when requested)
@@ -91,13 +91,13 @@ jobs:
           cp pubspec.full.yaml pubspec.yaml
           flutter pub get
           flutter build apk --release --split-per-abi
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk Mushaf-AlAbad-v3_5-FULL-arm64.apk
-          ls -lh Mushaf-AlAbad-v3_5-FULL-arm64.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk Mushaf-AlAbad-v3_7-FULL-arm64.apk
+          ls -lh Mushaf-AlAbad-v3_7-FULL-arm64.apk
 
       - name: Upload FULL Offline APK Artifact
         if: github.event.inputs.build_full == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: Mushaf-AlAbad-V3_5-FULL-OFFLINE
-          path: Mushaf-AlAbad-v3_5-FULL-arm64.apk
+          name: Mushaf-AlAbad-V3_7-FULL-OFFLINE
+          path: Mushaf-AlAbad-v3_7-FULL-arm64.apk
           retention-days: 30
