@@ -803,6 +803,62 @@ class _MushafScreenState extends State<MushafScreen> {
     );
   }
 
+  void _openPagesDownloadDialog() {
+    bool downloading = false;
+    int done = PageImageService.instance.countOfflinePages();
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) {
+          return Directionality(
+            textDirection: TextDirection.rtl,
+            child: AlertDialog(
+              title: const Text('تنزيل صفحات المصحف (604 صفحة)'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('الصفحات المتوفرة دون إنترنت حالياً: $done / 604'),
+                  const SizedBox(height: 10),
+                  LinearProgressIndicator(value: done / 604.0, color: const Color(0xFF0B3B2E)),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'يمكنك التوقف في أي وقت واستكمال التنزيل لاحقاً دون إعادة ما تم حفظه.',
+                    style: TextStyle(fontSize: 12, color: Colors.black54),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    if (downloading) PageImageService.instance.cancelDownloadAll();
+                    Navigator.pop(ctx);
+                  },
+                  child: Text(downloading ? 'إيقاف وإغلاق' : 'إغلاق'),
+                ),
+                if (!downloading && done < 604)
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B3B2E), foregroundColor: Colors.white),
+                    onPressed: () async {
+                      setD(() => downloading = true);
+                      await PageImageService.instance.downloadAllPages(
+                        onProgress: (d, t) {
+                          if (ctx.mounted) setD(() => done = d);
+                        },
+                      );
+                      if (ctx.mounted) setD(() => downloading = false);
+                    },
+                    child: const Text('بدء التنزيل'),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildDrawer() {
     final surah = surahForPage(_currentPage);
     final juz = juzForPage(_currentPage);
@@ -882,6 +938,15 @@ class _MushafScreenState extends State<MushafScreen> {
               Navigator.pop(context);
               Navigator.push(context, MaterialPageRoute(builder: (_) => AudioDownloadScreen(audioService: _audio, currentSurah: surahForPage(_currentPage).number)));
             }),
+            if (!PageImageService.instance.isBundledOffline)
+              _DrawerTile(
+                icon: Icons.cloud_download,
+                title: 'تنزيل صفحات المصحف (دون نت)',
+                onTap: () {
+                  Navigator.pop(context);
+                  _openPagesDownloadDialog();
+                },
+              ),
             _DrawerTile(icon: Icons.menu_book, title: 'التفاسير وتنزيلها', onTap: () { Navigator.pop(context); _openTafsirSheet(); }),
             _DrawerTile(icon: Icons.volunteer_activism, title: 'دعاء ختم القرآن', onTap: () {
               Navigator.pop(context);

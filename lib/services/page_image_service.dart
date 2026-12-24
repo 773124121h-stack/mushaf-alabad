@@ -10,11 +10,14 @@ class PageImageService {
   PageImageService._();
 
   static const String _localDownloadDir = '/storage/emulated/0/Download/mushaf_alabad_webp';
+  static const String _cdnBase =
+      'https://cdn.jsdelivr.net/gh/773124121h-stack/mushaf-alabad@main/assets/pages';
   static const String _githubRawBase =
       'https://raw.githubusercontent.com/773124121h-stack/mushaf-alabad/main/assets/pages';
 
   bool? _hasBundledAssets;
   String? _cacheDirPath;
+  bool _cancelAllDownload = false;
 
   Future<void> init() async {
     final dir = await getApplicationDocumentsDirectory();
@@ -24,13 +27,11 @@ class PageImageService {
     }
     _cacheDirPath = cacheDir.path;
 
-    // Check if pages are bundled in APK (Full Offline build vs Lite Test build)
     try {
       await rootBundle.load('assets/pages/001.webp');
       _hasBundledAssets = true;
     } catch (_) {
       _hasBundledAssets = false;
-      // Lite build: request photo/media permission once so we can read Download/mushaf_alabad_webp directly offline!
       await _requestStoragePermissionOnce();
     }
   }
@@ -65,6 +66,36 @@ class PageImageService {
     return null;
   }
 
+  int countOfflinePages() {
+    if (isBundledOffline) return 604;
+    int count = 0;
+    for (int p = 1; p <= 604; p++) {
+      if (_existingLocalFile(p) != null) count++;
+    }
+    return count;
+  }
+
+  void cancelDownloadAll() {
+    _cancelAllDownload = true;
+  }
+
+  Future<void> downloadAllPages({required void Function(int done, int total) onProgress}) async {
+    if (isBundledOffline) {
+      onProgress(604, 604);
+      return;
+    }
+    _cancelAllDownload = false;
+    int done = 0;
+    for (int p = 1; p <= 604; p++) {
+      if (_cancelAllDownload) break;
+      if (_existingLocalFile(p) == null) {
+        await resolveOrDownloadPageFile(p);
+      }
+      done++;
+      onProgress(done, 604);
+    }
+  }
+
   Future<File?> resolveOrDownloadPageFile(int pageNum) async {
     final local = _existingLocalFile(pageNum);
     if (local != null) return local;
@@ -72,13 +103,16 @@ class PageImageService {
     final name = _fileName(pageNum);
     final target = File('$_cacheDirPath/$name');
     if (await target.exists()) return target;
-    try {
-      final resp = await http.get(Uri.parse('$_githubRawBase/$name')).timeout(const Duration(seconds: 25));
-      if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
-        await target.writeAsBytes(resp.bodyBytes);
-        return target;
-      }
-    } catch (_) {}
+
+    for (final base in [_cdnBase, _githubRawBase]) {
+      try {
+        final resp = await http.get(Uri.parse('$base/$name')).timeout(const Duration(seconds: 20));
+        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+          await target.writeAsBytes(resp.bodyBytes);
+          return target;
+        }
+      } catch (_) {}
+    }
     return null;
   }
 
@@ -122,9 +156,11 @@ class PageImageService {
           return Image.file(f, fit: BoxFit.fill);
         }
         return Center(
-          child: Text('صفحة $pageNum
-(تحقق من وجود مجلد الصفحات أو الإنترنت)',
-              textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
+          child: Text(
+            'صفحة $pageNum\n(تحقق من وجود مجلد الصفحات أو الإنترنت)',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.grey),
+          ),
         );
       },
     );
