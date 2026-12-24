@@ -13,8 +13,11 @@ OUT_BOXES = "assets/data/page_boxes.json"
 def find_inner_box(arr, page_num):
     """Detect the exact inner white text box inside Mushaf Al-Abad's ornamental border."""
     h, w, _ = arr.shape
-    gray = arr.mean(axis=2)
-    dark = gray < 180
+    sub = arr.astype(np.int16)
+    r, g, b = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
+    gray = (r + g + b) / 3.0
+    gold = (r > 95) & (g > 90) & (((r + g) // 2 - b) > 26)
+    dark = (gray < 180) & (~gold)
 
     if page_num in (1, 2):
         mid_col = dark[int(h * 0.36):int(h * 0.62), :].mean(axis=0)
@@ -47,18 +50,50 @@ def find_inner_box(arr, page_num):
 
     l_band = np.where(mid_col[int(w * 0.08):int(w * 0.23)] > 0.55)[0]
     r_band = np.where(mid_col[int(w * 0.77):int(w * 0.92)] > 0.55)[0]
-    t_band = np.where(mid_row[int(h * 0.07):int(h * 0.16)] > 0.55)[0]
-    b_band = np.where(mid_row[int(h * 0.84):int(h * 0.93)] > 0.55)[0]
+    # Top ornamental frame ends strictly before 0.142*h (~199px); never clip top Surah banner!
+    t_band = np.where(mid_row[int(h * 0.07):int(h * 0.142)] > 0.55)[0]
+    b_band = np.where(mid_row[int(h * 0.855):int(h * 0.93)] > 0.55)[0]
 
-    # Tight inner edge of the ornamental frame (1px inset keeps 100% of edge calligraphy unclipped!)
+    # Tight inner edge of the ornamental frame (keeps 100% of edge calligraphy & top Surah banners unclipped!)
     x1 = (int(w * 0.08) + int(l_band[-1]) + 2) if len(l_band) else int(w * 0.180)
     x2 = (int(w * 0.77) + int(r_band[0]) - 2) if len(r_band) else int(w * 0.830)
     y1 = (int(h * 0.07) + int(t_band[-1]) + 2) if len(t_band) else int(h * 0.132)
-    y2 = (int(h * 0.84) + int(b_band[0]) - 2) if len(b_band) else int(h * 0.870)
+    y2 = (int(h * 0.855) + int(b_band[0]) - 2) if len(b_band) else int(h * 0.870)
 
     if x2 - x1 < w * 0.50 or y2 - y1 < h * 0.55:
         return int(w * 0.180), int(h * 0.132), int(w * 0.830), int(h * 0.870)
     return x1, y1, x2, y2
+
+
+def find_outer_box(arr, page_num, inner_box):
+    """Detect the exact outer edge of Mushaf Al-Abad's ornamental frame (eliminates outer white margins)."""
+    h, w, _ = arr.shape
+    ix1, iy1, ix2, iy2 = inner_box
+    if page_num in (1, 2):
+        # Keep full decorative opening page frame cleanly
+        gray = arr.mean(axis=2)
+        dark = gray < 190
+        cols = np.where(dark[int(h * 0.12):int(h * 0.88), :].mean(axis=0) > 0.08)[0]
+        rows = np.where(dark[:, int(w * 0.12):int(w * 0.88)].mean(axis=1) > 0.08)[0]
+        if len(cols) and len(rows):
+            return max(0, int(cols[0]) - 6), max(0, int(rows[0]) - 6), min(w, int(cols[-1]) + 6), min(h, int(rows[-1]) + 6)
+        return int(w * 0.08), int(h * 0.08), int(w * 0.92), int(h * 0.92)
+
+    gray = arr.mean(axis=2)
+    dark = gray < 180
+    mid_col = dark[int(h * 0.22):int(h * 0.78), :].mean(axis=0)
+    mid_row = dark[:, int(w * 0.24):int(w * 0.76)].mean(axis=1)
+
+    l_band = np.where(mid_col[int(w * 0.08):int(w * 0.23)] > 0.55)[0]
+    r_band = np.where(mid_col[int(w * 0.77):int(w * 0.92)] > 0.55)[0]
+    t_band = np.where(mid_row[int(h * 0.07):int(h * 0.142)] > 0.55)[0]
+    b_band = np.where(mid_row[int(h * 0.855):int(h * 0.93)] > 0.55)[0]
+
+    ox1 = max(0, (int(w * 0.08) + int(l_band[0]) - 3) if len(l_band) else ix1 - 50)
+    ox2 = min(w, (int(w * 0.77) + int(r_band[-1]) + 3) if len(r_band) else ix2 + 50)
+    oy1 = max(0, (int(h * 0.07) + int(t_band[0]) - 3) if len(t_band) else iy1 - 52)
+    oy2 = min(h, (int(h * 0.855) + int(b_band[-1]) + 3) if len(b_band) else iy2 + 52)
+    return ox1, oy1, ox2, oy2
 
 
 def detect_gold_banners(arr, x1, y1, x2, y2):
@@ -319,7 +354,7 @@ def layout_section(ayahs, lines, rosettes, x1, x2, w, h):
 
 
 def build_rects_for_page(page_num, ayahs, img_path):
-    default_box = [0.180, 0.132, 0.830, 0.870]
+    default_box = [0.180, 0.132, 0.830, 0.870, 0.130, 0.094, 0.880, 0.910]
     if not ayahs:
         return [], default_box, 0, 0
 
@@ -328,14 +363,19 @@ def build_rects_for_page(page_num, ayahs, img_path):
         arr = np.array(img)
         h, w, _ = arr.shape
         x1, y1, x2, y2 = find_inner_box(arr, page_num)
+        ox1, oy1, ox2, oy2 = find_outer_box(arr, page_num, (x1, y1, x2, y2))
         banners = detect_gold_banners(arr, x1, y1, x2, y2)
     else:
         arr = None
         w, h = 1000, 1400
         x1, y1, x2, y2 = 180, 185, 830, 1218
+        ox1, oy1, ox2, oy2 = 130, 131, 880, 1274
         banners = []
 
-    box_norm = [round(x1 / w, 4), round(y1 / h, 4), round(x2 / w, 4), round(y2 / h, 4)]
+    box_norm = [
+        round(x1 / w, 4), round(y1 / h, 4), round(x2 / w, 4), round(y2 / h, 4),
+        round(ox1 / w, 4), round(oy1 / h, 4), round(ox2 / w, 4), round(oy2 / h, 4),
+    ]
 
     n_rows = 7 if page_num in (1, 2) else 15
     step = (y2 - y1) / float(n_rows)

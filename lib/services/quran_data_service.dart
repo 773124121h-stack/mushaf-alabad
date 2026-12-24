@@ -53,6 +53,7 @@ class QuranDataService {
   final Map<int, List<AyahItem>> _pages = {};
   final Map<int, List<AyahBox>> _coords = {};
   final Map<int, Rect> _pageBoxes = {};
+  final Map<int, Rect> _pageOuterBoxes = {};
   final List<AyahItem> _allAyahs = [];
   bool _loaded = false;
 
@@ -124,12 +125,20 @@ class QuranDataService {
       decB.forEach((pKey, arr) {
         final p = int.tryParse(pKey) ?? 1;
         final l = (arr as List);
-        if (l.length == 4) {
+        if (l.length >= 4) {
           _pageBoxes[p] = Rect.fromLTRB(
             (l[0] as num).toDouble(),
             (l[1] as num).toDouble(),
             (l[2] as num).toDouble(),
             (l[3] as num).toDouble(),
+          );
+        }
+        if (l.length >= 8) {
+          _pageOuterBoxes[p] = Rect.fromLTRB(
+            (l[4] as num).toDouble(),
+            (l[5] as num).toDouble(),
+            (l[6] as num).toDouble(),
+            (l[7] as num).toDouble(),
           );
         }
       });
@@ -141,6 +150,17 @@ class QuranDataService {
   List<AyahItem> getPageAyahs(int page) => _pages[page] ?? const [];
   List<AyahBox> getPageBoxes(int page) => _coords[page] ?? const [];
   Rect getPageInnerBox(int page) => _pageBoxes[page] ?? const Rect.fromLTRB(0.180, 0.132, 0.830, 0.870);
+  Rect getPageOuterBox(int page) {
+    final o = _pageOuterBoxes[page];
+    if (o != null) return o;
+    final i = getPageInnerBox(page);
+    return Rect.fromLTRB(
+      (i.left - 0.050).clamp(0.0, 0.4),
+      (i.top - 0.038).clamp(0.0, 0.4),
+      (i.right + 0.050).clamp(0.6, 1.0),
+      (i.bottom + 0.038).clamp(0.6, 1.0),
+    );
+  }
   List<AyahItem> get allAyahs => _allAyahs;
 
   AyahItem? findAyah(int page, int surah, int ayah) {

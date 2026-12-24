@@ -81,6 +81,18 @@ class _MushafScreenState extends State<MushafScreen> {
     final smode = await _storage.getScrollMode();
     final srib = await _storage.getShowRibbon();
     final bms = await _storage.getBookmarks();
+    final savedRecId = await _storage.getReciterId();
+    final savedOnline = await _storage.getStreamOnline();
+    final savedTafsir = await _storage.getTafsirId();
+    if (savedRecId != null) {
+      for (final r in kReciters) {
+        if (r.id == savedRecId) {
+          _audio.currentReciter = r;
+          break;
+        }
+      }
+    }
+    _audio.streamOnlineMode = savedOnline;
     if (!mounted) return;
     setState(() {
       _currentPage = last.clamp(1, 604);
@@ -89,6 +101,7 @@ class _MushafScreenState extends State<MushafScreen> {
       _brightness = bright.clamp(0.3, 1.0);
       _scrollMode = smode;
       _showSideRibbon = srib;
+      _selectedTafsirId = savedTafsir;
       _bookmarks = bms;
       _loadPageMeta(_currentPage);
       _ready = true;
@@ -568,6 +581,7 @@ class _MushafScreenState extends State<MushafScreen> {
                         activeColor: const Color(0xFF0B3B2E),
                         onChanged: (v) {
                           setState(() => _audio.streamOnlineMode = v);
+                          _storage.saveStreamOnline(v);
                           setS(() {});
                         },
                       ),
@@ -662,6 +676,7 @@ class _MushafScreenState extends State<MushafScreen> {
                               ),
                               onTap: () {
                                 setState(() => _audio.currentReciter = rec);
+                                _storage.saveReciterId(rec.id);
                                 Navigator.pop(ctx);
                                 if (_isPlaying && _playingIndex >= 0) _playFromAyahIndex(_playingIndex);
                               },
@@ -1490,47 +1505,16 @@ class _MushafScreenState extends State<MushafScreen> {
       ),
     );
 
-    if (continuous) {
-      final bool isOpening = pageNum == 1 || pageNum == 2;
-      if (isOpening) return pageStack;
-      final box = QuranDataService.instance.getPageInnerBox(pageNum);
-      // قصّ دقيق حسب الإطار الفعلي لكل صفحة (بدون أي اقتصاص للحافة اليمين أو اليسار)
-      final double left = _hideBorder ? (box.left - 0.005).clamp(0.0, 0.4) : (box.left - 0.056).clamp(0.0, 0.4);
-      final double right = _hideBorder ? (box.right + 0.005).clamp(0.6, 1.0) : (box.right + 0.056).clamp(0.6, 1.0);
-      final double top = box.top.clamp(0.05, 0.3);
-      final double bottom = box.bottom.clamp(0.7, 0.95);
-      final double wf = (right - left).clamp(0.4, 1.0);
-      final double hf = (bottom - top).clamp(0.4, 1.0);
-      final double ax = wf >= 0.999 ? 0.0 : ((2.0 * left) / (1.0 - wf)) - 1.0;
-      final double ay = hf >= 0.999 ? 0.0 : ((2.0 * top) / (1.0 - hf)) - 1.0;
-      return SizedBox(
-        width: MediaQuery.of(context).size.width,
-        child: FittedBox(
-          fit: BoxFit.fitWidth,
-          child: ClipRect(
-            child: Align(
-              alignment: Alignment(ax.clamp(-1.0, 1.0), ay.clamp(-1.0, 1.0)),
-              widthFactor: wf,
-              heightFactor: hf,
-              child: SizedBox(width: 1000, height: 1400, child: pageStack),
-            ),
-          ),
-        ),
-      );
-    }
-
-    if (_hideBorder) {
-      final bool isOpening = pageNum == 1 || pageNum == 2;
-      final box = QuranDataService.instance.getPageInnerBox(pageNum);
-      final double left = (box.left - 0.006).clamp(0.0, 0.45);
-      final double right = (box.right + 0.006).clamp(0.55, 1.0);
-      final double top = (box.top - 0.004).clamp(0.0, 0.45);
-      final double bottom = (box.bottom + 0.004).clamp(0.55, 1.0);
-      final double wf = (right - left).clamp(0.35, 1.0);
-      final double hf = (bottom - top).clamp(0.35, 1.0);
-      final double ax = wf >= 0.999 ? 0.0 : ((2.0 * left) / (1.0 - wf)) - 1.0;
-      final double ay = hf >= 0.999 ? 0.0 : ((2.0 * top) / (1.0 - hf)) - 1.0;
-      final Widget cropped = ClipRect(
+    Widget cropBox(double left, double top, double right, double bottom) {
+      final double l = left.clamp(0.0, 0.45);
+      final double r = right.clamp(0.55, 1.0);
+      final double t = top.clamp(0.0, 0.45);
+      final double b = bottom.clamp(0.55, 1.0);
+      final double wf = (r - l).clamp(0.35, 1.0);
+      final double hf = (b - t).clamp(0.35, 1.0);
+      final double ax = wf >= 0.999 ? 0.0 : ((2.0 * l) / (1.0 - wf)) - 1.0;
+      final double ay = hf >= 0.999 ? 0.0 : ((2.0 * t) / (1.0 - hf)) - 1.0;
+      return ClipRect(
         child: Align(
           alignment: Alignment(ax.clamp(-1.0, 1.0), ay.clamp(-1.0, 1.0)),
           widthFactor: wf,
@@ -1538,12 +1522,75 @@ class _MushafScreenState extends State<MushafScreen> {
           child: SizedBox(width: 1000, height: 1400, child: pageStack),
         ),
       );
-      if (_splitTafsirMode) {
-        return SingleChildScrollView(
-          padding: EdgeInsets.only(bottom: MediaQuery.of(context).size.height * 0.40),
+    }
+
+    final bool isOpening = pageNum == 1 || pageNum == 2;
+    final Rect innerBox = QuranDataService.instance.getPageInnerBox(pageNum);
+    final Rect outerBox = QuranDataService.instance.getPageOuterBox(pageNum);
+
+    // 1. وضع التمرير العمودي المتواصل (متزن تماماً دون أي أطراف إطار مقصوصة أو مائلة)
+    if (continuous) {
+      if (isOpening) {
+        final openingCropped = cropBox(outerBox.left, outerBox.top, outerBox.right, outerBox.bottom);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 4),
           child: SizedBox(
             width: MediaQuery.of(context).size.width,
-            child: FittedBox(fit: BoxFit.fitWidth, child: cropped),
+            child: FittedBox(fit: BoxFit.fitWidth, child: openingCropped),
+          ),
+        );
+      }
+      if (_hideBorder) {
+        // نص صافٍ 100% بدون أي طرف إطار جانبي أو فاصل متعرج
+        final cleanInner = cropBox(
+          innerBox.left + 0.001,
+          innerBox.top + 0.001,
+          innerBox.right - 0.001,
+          innerBox.bottom - 0.001,
+        );
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: MediaQuery.of(context).size.width,
+              child: FittedBox(fit: BoxFit.fitWidth, child: cleanInner),
+            ),
+            Container(height: 1.0, color: const Color(0x44D4AF37)),
+          ],
+        );
+      } else {
+        // الإطار الزخرفي كامل ومتزن وموزون 100% لكل صفحة في التمرير العمودي
+        final balancedOuter = cropBox(outerBox.left, outerBox.top, outerBox.right, outerBox.bottom);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: SizedBox(
+            width: MediaQuery.of(context).size.width,
+            child: FittedBox(fit: BoxFit.fitWidth, child: balancedOuter),
+          ),
+        );
+      }
+    }
+
+    final bool isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+
+    // 2. وضع التكبير (عند النقر مرتين): إخفاء الإطار تماماً 100% دون ظهور أي طرف منه
+    if (_hideBorder) {
+      final Widget cleanInner = isOpening
+          ? cropBox(innerBox.left, innerBox.top, innerBox.right, innerBox.bottom)
+          : cropBox(
+              innerBox.left + 0.001,
+              innerBox.top + 0.001,
+              innerBox.right - 0.001,
+              innerBox.bottom - 0.001,
+            );
+      if (_splitTafsirMode || isLandscape) {
+        return SingleChildScrollView(
+          padding: _splitTafsirMode
+              ? EdgeInsets.only(bottom: MediaQuery.of(context).size.height * 0.40)
+              : const EdgeInsets.symmetric(vertical: 8),
+          child: SizedBox(
+            width: MediaQuery.of(context).size.width,
+            child: FittedBox(fit: BoxFit.fitWidth, child: cleanInner),
           ),
         );
       }
@@ -1553,23 +1600,35 @@ class _MushafScreenState extends State<MushafScreen> {
         child: SizedBox.expand(
           child: FittedBox(
             fit: isOpening ? BoxFit.contain : BoxFit.fill,
-            child: cropped,
+            child: cleanInner,
           ),
         ),
       );
     }
 
-    if (_splitTafsirMode) {
+    // 3. الوضع العادي الافتراضي: الصفحة بإطارها الكامل بكافة تفاصيله تملأ واجهة الهاتف تماماً
+    final Widget fullFrame = cropBox(outerBox.left, outerBox.top, outerBox.right, outerBox.bottom);
+    if (_splitTafsirMode || isLandscape) {
       return SingleChildScrollView(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(context).size.height * 0.40),
-        child: pageStack,
+        padding: _splitTafsirMode
+            ? EdgeInsets.only(bottom: MediaQuery.of(context).size.height * 0.40)
+            : const EdgeInsets.symmetric(vertical: 6),
+        child: SizedBox(
+          width: MediaQuery.of(context).size.width,
+          child: FittedBox(fit: BoxFit.fitWidth, child: fullFrame),
+        ),
       );
     }
 
     return InteractiveViewer(
       minScale: 1.0,
       maxScale: 3.0,
-      child: Center(child: pageStack),
+      child: SizedBox.expand(
+        child: FittedBox(
+          fit: isOpening ? BoxFit.contain : BoxFit.fill,
+          child: fullFrame,
+        ),
+      ),
     );
   }
 

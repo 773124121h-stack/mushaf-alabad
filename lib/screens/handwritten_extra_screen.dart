@@ -86,16 +86,23 @@ class HandwrittenExtraScreen extends StatelessWidget {
   }
 }
 
-class _ExtraPageTile extends StatelessWidget {
+class _ExtraPageTile extends StatefulWidget {
   final String fileName;
   final ColorFilter? filter;
   const _ExtraPageTile({required this.fileName, required this.filter});
+
+  @override
+  State<_ExtraPageTile> createState() => _ExtraPageTileState();
+}
+
+class _ExtraPageTileState extends State<_ExtraPageTile> {
+  int _retryTick = 0;
 
   static const _cdnBase = 'https://cdn.jsdelivr.net/gh/773124121h-stack/mushaf-alabad@main/assets/extras';
   static const _rawBase = 'https://raw.githubusercontent.com/773124121h-stack/mushaf-alabad/main/assets/extras';
 
   Future<ImageProvider?> _resolve() async {
-    final assetPath = 'assets/extras/$fileName';
+    final assetPath = 'assets/extras/${widget.fileName}';
     try {
       await rootBundle.load(assetPath);
       return AssetImage(assetPath);
@@ -104,12 +111,12 @@ class _ExtraPageTile extends StatelessWidget {
     final dir = await getApplicationDocumentsDirectory();
     final cacheDir = Directory('${dir.path}/extras_cache');
     if (!await cacheDir.exists()) await cacheDir.create(recursive: true);
-    final f = File('${cacheDir.path}/$fileName');
+    final f = File('${cacheDir.path}/${widget.fileName}');
     if (await f.exists()) return FileImage(f);
 
     for (final base in [_cdnBase, _rawBase]) {
       try {
-        final resp = await http.get(Uri.parse('$base/$fileName')).timeout(const Duration(seconds: 20));
+        final resp = await http.get(Uri.parse('$base/${widget.fileName}')).timeout(const Duration(seconds: 20));
         if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
           await f.writeAsBytes(resp.bodyBytes);
           return FileImage(f);
@@ -122,6 +129,7 @@ class _ExtraPageTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<ImageProvider?>(
+      key: ValueKey('${widget.fileName}_$_retryTick'),
       future: _resolve(),
       builder: (_, snap) {
         if (snap.connectionState == ConnectionState.waiting) {
@@ -132,19 +140,30 @@ class _ExtraPageTile extends StatelessWidget {
         }
         final prov = snap.data;
         if (prov == null) {
-          return const Padding(
-            padding: EdgeInsets.all(24),
+          return Padding(
+            padding: const EdgeInsets.all(24),
             child: Center(
-              child: Text(
-                'لم يتم العثور على الصفحة المخطوطة بعد.\nارفع مجلد assets/extras ثم أعد المحاولة.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'لم يتم العثور على الصفحة المخطوطة بعد.\nتأكد من رفع صور assets/extras ثم اضغط إعادة المحاولة.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.grey),
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: () => setState(() => _retryTick++),
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: const Text('إعادة المحاولة'),
+                  ),
+                ],
               ),
             ),
           );
         }
         Widget img = Image(image: prov, fit: BoxFit.fitWidth);
-        if (filter != null) img = ColorFiltered(colorFilter: filter!, child: img);
+        if (widget.filter != null) img = ColorFiltered(colorFilter: widget.filter!, child: img);
         return Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: img,

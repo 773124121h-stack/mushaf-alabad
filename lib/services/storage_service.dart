@@ -41,6 +41,9 @@ class StorageService {
   static const _kBrightness = 'screen_dimmer';
   static const _kScrollMode = 'scroll_mode'; // horizontal, vertical_page, vertical_continuous
   static const _kShowRibbon = 'show_side_ribbon';
+  static const _kReciterId = 'selected_reciter_id';
+  static const _kStreamOnline = 'audio_stream_online';
+  static const _kTafsirId = 'selected_tafsir_id';
 
   Future<int> getLastPage() async => (await SharedPreferences.getInstance()).getInt(_kLastPage) ?? 1;
   Future<void> saveLastPage(int page) async => (await SharedPreferences.getInstance()).setInt(_kLastPage, page);
@@ -59,6 +62,15 @@ class StorageService {
 
   Future<bool> getShowRibbon() async => (await SharedPreferences.getInstance()).getBool(_kShowRibbon) ?? true;
   Future<void> saveShowRibbon(bool val) async => (await SharedPreferences.getInstance()).setBool(_kShowRibbon, val);
+
+  Future<String?> getReciterId() async => (await SharedPreferences.getInstance()).getString(_kReciterId);
+  Future<void> saveReciterId(String id) async => (await SharedPreferences.getInstance()).setString(_kReciterId, id);
+
+  Future<bool> getStreamOnline() async => (await SharedPreferences.getInstance()).getBool(_kStreamOnline) ?? true;
+  Future<void> saveStreamOnline(bool val) async => (await SharedPreferences.getInstance()).setBool(_kStreamOnline, val);
+
+  Future<String> getTafsirId() async => (await SharedPreferences.getInstance()).getString(_kTafsirId) ?? 'ar.muyassar';
+  Future<void> saveTafsirId(String id) async => (await SharedPreferences.getInstance()).setString(_kTafsirId, id);
 
   Future<List<BookmarkItem>> getBookmarks() async {
     final raw = (await SharedPreferences.getInstance()).getString(_kBookmarks);
