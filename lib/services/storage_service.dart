@@ -73,7 +73,7 @@ class StorageService {
   Future<String> getTafsirId() async => (await SharedPreferences.getInstance()).getString(_kTafsirId) ?? 'ar.muyassar';
   Future<void> saveTafsirId(String id) async => (await SharedPreferences.getInstance()).setString(_kTafsirId, id);
 
-  Future<bool> getUsePlainEdition() async => (await SharedPreferences.getInstance()).getBool(_kUsePlainEdition) ?? false;
+  Future<bool> getUsePlainEdition() async => (await SharedPreferences.getInstance()).getBool(_kUsePlainEdition) ?? true;
   Future<void> saveUsePlainEdition(bool val) async => (await SharedPreferences.getInstance()).setBool(_kUsePlainEdition, val);
 
   Future<List<BookmarkItem>> getBookmarks() async {

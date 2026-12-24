@@ -38,7 +38,7 @@ class _MushafScreenState extends State<MushafScreen> {
   bool _splitTafsirMode = false; // الشاشة المقسومة (المصحف فوق والتفسير تحت)
   String _scrollMode = 'horizontal'; // horizontal, vertical_page, vertical_continuous
   bool _showSideRibbon = true; // الشريطة الحمراء للوجه الأيمن/الأيسر
-  bool _usePlainEdition = false; // التبديل بين مصحف العابد بالرسم وبدون رسم
+  bool _usePlainEdition = true; // التبديل بين مصحف العابد بالرسم (افتراضي) وبدون رسم
   final ScrollController _continuousScroll = ScrollController();
   Timer? _autoScrollTimer;
   bool _autoScrolling = false;
@@ -1176,17 +1176,6 @@ class _MushafScreenState extends State<MushafScreen> {
                     children: [
                       _ThemeChip(
                         label: 'مصحف العابد بالرسم',
-                        selected: !_usePlainEdition,
-                        onTap: () {
-                          setState(() {
-                            _usePlainEdition = false;
-                            PageImageService.instance.usePlainEdition = false;
-                          });
-                          _storage.saveUsePlainEdition(false);
-                        },
-                      ),
-                      _ThemeChip(
-                        label: 'بدون رسم (17 صفحة)',
                         selected: _usePlainEdition,
                         onTap: () {
                           setState(() {
@@ -1194,6 +1183,17 @@ class _MushafScreenState extends State<MushafScreen> {
                             PageImageService.instance.usePlainEdition = true;
                           });
                           _storage.saveUsePlainEdition(true);
+                        },
+                      ),
+                      _ThemeChip(
+                        label: 'بدون رسم',
+                        selected: !_usePlainEdition,
+                        onTap: () {
+                          setState(() {
+                            _usePlainEdition = false;
+                            PageImageService.instance.usePlainEdition = false;
+                          });
+                          _storage.saveUsePlainEdition(false);
                         },
                       ),
                     ],
