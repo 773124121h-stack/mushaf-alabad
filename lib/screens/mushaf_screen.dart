@@ -38,6 +38,7 @@ class _MushafScreenState extends State<MushafScreen> {
   bool _splitTafsirMode = false; // الشاشة المقسومة (المصحف فوق والتفسير تحت)
   String _scrollMode = 'horizontal'; // horizontal, vertical_page, vertical_continuous
   bool _showSideRibbon = true; // الشريطة الحمراء للوجه الأيمن/الأيسر
+  bool _usePlainEdition = false; // التبديل بين مصحف العابد بالرسم وبدون رسم
   final ScrollController _continuousScroll = ScrollController();
   Timer? _autoScrollTimer;
   bool _autoScrolling = false;
@@ -84,6 +85,8 @@ class _MushafScreenState extends State<MushafScreen> {
     final savedRecId = await _storage.getReciterId();
     final savedOnline = await _storage.getStreamOnline();
     final savedTafsir = await _storage.getTafsirId();
+    final savedPlain = await _storage.getUsePlainEdition();
+    PageImageService.instance.usePlainEdition = savedPlain;
     if (savedRecId != null) {
       for (final r in kReciters) {
         if (r.id == savedRecId) {
@@ -102,6 +105,7 @@ class _MushafScreenState extends State<MushafScreen> {
       _scrollMode = smode;
       _showSideRibbon = srib;
       _selectedTafsirId = savedTafsir;
+      _usePlainEdition = savedPlain;
       _bookmarks = bms;
       _loadPageMeta(_currentPage);
       _ready = true;
@@ -1160,6 +1164,44 @@ class _MushafScreenState extends State<MushafScreen> {
               Navigator.pop(context);
               setState(() => _splitTafsirMode = !_splitTafsirMode);
             }),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('نسخة المصحف:', style: TextStyle(color: Color(0xFFE5C158), fontSize: 12, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      _ThemeChip(
+                        label: 'مصحف العابد بالرسم',
+                        selected: !_usePlainEdition,
+                        onTap: () {
+                          setState(() {
+                            _usePlainEdition = false;
+                            PageImageService.instance.usePlainEdition = false;
+                          });
+                          _storage.saveUsePlainEdition(false);
+                        },
+                      ),
+                      _ThemeChip(
+                        label: 'بدون رسم (17 صفحة)',
+                        selected: _usePlainEdition,
+                        onTap: () {
+                          setState(() {
+                            _usePlainEdition = true;
+                            PageImageService.instance.usePlainEdition = true;
+                          });
+                          _storage.saveUsePlainEdition(true);
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const Divider(color: Color(0x33FFFFFF)),
             _DrawerTile(icon: Icons.crop_free, title: _hideBorder ? 'إظهار النقش والإطار الزخرفي' : 'إخفاء النقش (تكبير الخط)', onTap: () {
               Navigator.pop(context);
               _toggleBorder();

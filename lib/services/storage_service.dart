@@ -44,6 +44,7 @@ class StorageService {
   static const _kReciterId = 'selected_reciter_id';
   static const _kStreamOnline = 'audio_stream_online';
   static const _kTafsirId = 'selected_tafsir_id';
+  static const _kUsePlainEdition = 'use_plain_edition';
 
   Future<int> getLastPage() async => (await SharedPreferences.getInstance()).getInt(_kLastPage) ?? 1;
   Future<void> saveLastPage(int page) async => (await SharedPreferences.getInstance()).setInt(_kLastPage, page);
@@ -71,6 +72,9 @@ class StorageService {
 
   Future<String> getTafsirId() async => (await SharedPreferences.getInstance()).getString(_kTafsirId) ?? 'ar.muyassar';
   Future<void> saveTafsirId(String id) async => (await SharedPreferences.getInstance()).setString(_kTafsirId, id);
+
+  Future<bool> getUsePlainEdition() async => (await SharedPreferences.getInstance()).getBool(_kUsePlainEdition) ?? false;
+  Future<void> saveUsePlainEdition(bool val) async => (await SharedPreferences.getInstance()).setBool(_kUsePlainEdition, val);
 
   Future<List<BookmarkItem>> getBookmarks() async {
     final raw = (await SharedPreferences.getInstance()).getString(_kBookmarks);

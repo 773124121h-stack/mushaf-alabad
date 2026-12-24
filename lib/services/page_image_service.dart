@@ -14,9 +14,20 @@ class PageImageService {
       'https://cdn.jsdelivr.net/gh/773124121h-stack/mushaf-alabad@main/assets/pages';
   static const String _githubRawBase =
       'https://raw.githubusercontent.com/773124121h-stack/mushaf-alabad/main/assets/pages';
+  static const String _plainCdnBase =
+      'https://cdn.jsdelivr.net/gh/773124121h-stack/mushaf-alabad@main/assets/pages_plain';
+  static const String _plainRawBase =
+      'https://raw.githubusercontent.com/773124121h-stack/mushaf-alabad/main/assets/pages_plain';
 
+  // الـ 17 صفحة التي تختلف بين مصحف العابد بالرسم ومصحف العابد بدون رسم
+  static const Set<int> kPlainVariantPages = {
+    50, 151, 208, 249, 305, 312, 367, 377, 440, 453, 483, 496, 515, 518, 531, 564, 598
+  };
+
+  bool usePlainEdition = false;
   bool? _hasBundledAssets;
   String? _cacheDirPath;
+  String? _plainCacheDirPath;
   bool _cancelAllDownload = false;
 
   Future<void> init() async {
@@ -26,6 +37,12 @@ class PageImageService {
       await cacheDir.create(recursive: true);
     }
     _cacheDirPath = cacheDir.path;
+
+    final plainCacheDir = Directory('${dir.path}/pages_plain_cache');
+    if (!await plainCacheDir.exists()) {
+      await plainCacheDir.create(recursive: true);
+    }
+    _plainCacheDirPath = plainCacheDir.path;
 
     try {
       await rootBundle.load('assets/pages/001.webp');
@@ -127,7 +144,57 @@ class PageImageService {
     return resolveOrDownloadPageFile(pageNum);
   }
 
+  Future<ImageProvider?> _resolvePlainVariant(int pageNum) async {
+    final name = _fileName(pageNum);
+    final assetPath = 'assets/pages_plain/$name';
+    try {
+      await rootBundle.load(assetPath);
+      return AssetImage(assetPath);
+    } catch (_) {}
+
+    if (_plainCacheDirPath == null) await init();
+    final target = File('$_plainCacheDirPath/$name');
+    if (await target.exists()) return FileImage(target);
+
+    for (final base in [_plainCdnBase, _plainRawBase]) {
+      try {
+        final resp = await http.get(Uri.parse('$base/$name')).timeout(const Duration(seconds: 20));
+        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+          await target.writeAsBytes(resp.bodyBytes);
+          return FileImage(target);
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
   Widget buildPageImage(int pageNum) {
+    if (usePlainEdition && kPlainVariantPages.contains(pageNum)) {
+      final name = _fileName(pageNum);
+      if (_plainCacheDirPath != null) {
+        final cached = File('$_plainCacheDirPath/$name');
+        if (cached.existsSync()) {
+          return Image.file(cached, fit: BoxFit.fill);
+        }
+      }
+      return FutureBuilder<ImageProvider?>(
+        key: ValueKey('plain_$pageNum'),
+        future: _resolvePlainVariant(pageNum),
+        builder: (_, snap) {
+          if (snap.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator(color: Color(0xFF0B3B2E)));
+          }
+          if (snap.data != null) {
+            return Image(image: snap.data!, fit: BoxFit.fill);
+          }
+          return _buildStandardPageImage(pageNum);
+        },
+      );
+    }
+    return _buildStandardPageImage(pageNum);
+  }
+
+  Widget _buildStandardPageImage(int pageNum) {
     if (isBundledOffline) {
       return Image.asset(
         'assets/pages/${_fileName(pageNum)}',

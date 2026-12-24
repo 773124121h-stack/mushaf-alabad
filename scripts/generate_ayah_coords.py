@@ -79,20 +79,14 @@ def find_outer_box(arr, page_num, inner_box):
             return max(0, int(cols[0]) - 6), max(0, int(rows[0]) - 6), min(w, int(cols[-1]) + 6), min(h, int(rows[-1]) + 6)
         return int(w * 0.08), int(h * 0.08), int(w * 0.92), int(h * 0.92)
 
-    gray = arr.mean(axis=2)
-    dark = gray < 180
-    mid_col = dark[int(h * 0.22):int(h * 0.78), :].mean(axis=0)
-    mid_row = dark[:, int(w * 0.24):int(w * 0.76)].mean(axis=1)
-
-    l_band = np.where(mid_col[int(w * 0.08):int(w * 0.23)] > 0.55)[0]
-    r_band = np.where(mid_col[int(w * 0.77):int(w * 0.92)] > 0.55)[0]
-    t_band = np.where(mid_row[int(h * 0.07):int(h * 0.142)] > 0.55)[0]
-    b_band = np.where(mid_row[int(h * 0.855):int(h * 0.93)] > 0.55)[0]
-
-    ox1 = max(0, (int(w * 0.08) + int(l_band[0]) - 3) if len(l_band) else ix1 - 50)
-    ox2 = min(w, (int(w * 0.77) + int(r_band[-1]) + 3) if len(r_band) else ix2 + 50)
-    oy1 = max(0, (int(h * 0.07) + int(t_band[0]) - 3) if len(t_band) else iy1 - 52)
-    oy2 = min(h, (int(h * 0.855) + int(b_band[-1]) + 3) if len(b_band) else iy2 + 52)
+    # Uniform symmetric border margin around exact inner_box so every page's left/right border
+    # has the EXACT same proportional width and aligns in a laser-straight column in vertical scroll!
+    bx = int(round(w * 0.050))
+    by = int(round(h * 0.037))
+    ox1 = max(0, ix1 - bx)
+    ox2 = min(w, ix2 + bx)
+    oy1 = max(0, iy1 - by)
+    oy2 = min(h, iy2 + by)
     return ox1, oy1, ox2, oy2
 
 
@@ -217,9 +211,9 @@ def match_rosettes_dp(exp_ends, ros_positions, line_w):
     if n == 0 or m == 0:
         return {}
 
-    max_err = line_w * 1.15
+    max_err = line_w * 0.95
     skip_ayah_penalty = max_err * 1.05
-    skip_ros_penalty = max_err * 0.10
+    skip_ros_penalty = max_err * (0.95 if m <= n else 0.35)
 
     INF = 1e12
     dp = [[INF] * (m + 1) for _ in range(n + 1)]
@@ -295,7 +289,15 @@ def layout_section(ayahs, lines, rosettes, x1, x2, w, h):
     line_w = float(x2 - x1)
     total_w = len(lines) * line_w
 
-    lengths = [max(len(a["c"]), 8) for a in ayahs]
+    def _visible_len(a):
+        txt = a["c"].strip()
+        if a["a"] == 1 and a["s"] not in (1, 9) and txt.startswith("بسم "):
+            parts = txt.split()
+            if len(parts) > 4:
+                txt = " ".join(parts[4:])
+        return max(len(txt), 8)
+
+    lengths = [_visible_len(a) for a in ayahs]
     total_chars = float(sum(lengths))
     exp_ends = []
     acc = 0.0

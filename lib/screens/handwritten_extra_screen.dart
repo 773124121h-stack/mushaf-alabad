@@ -162,11 +162,23 @@ class _ExtraPageTileState extends State<_ExtraPageTile> {
             ),
           );
         }
-        Widget img = Image(image: prov, fit: BoxFit.fitWidth);
+        Widget img = Image(image: prov, fit: BoxFit.fill);
         if (widget.filter != null) img = ColorFiltered(colorFilter: widget.filter!, child: img);
+        // قصّ الهوامش البيضاء الخارجية لتملأ صفحات الملاحق (دعاء الختم، اصطلاحات الضبط، إلخ) عرض شاشة الهاتف بالكامل
+        final croppedExtra = ClipRect(
+          child: Align(
+            alignment: const Alignment(0.0, 0.02),
+            widthFactor: 0.785,
+            heightFactor: 0.875,
+            child: SizedBox(width: 1000, height: 1400, child: img),
+          ),
+        );
         return Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: img,
+          padding: const EdgeInsets.only(bottom: 6),
+          child: SizedBox(
+            width: MediaQuery.of(context).size.width,
+            child: FittedBox(fit: BoxFit.fitWidth, child: croppedExtra),
+          ),
         );
       },
     );
