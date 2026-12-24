@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../data/madinah_index.dart';
 import '../services/audio_service.dart';
 import '../services/quran_data_service.dart';
@@ -27,6 +28,7 @@ class _MushafScreenState extends State<MushafScreen> {
   final MushafAudioService _audio = MushafAudioService();
   late PageController _pageController;
 
+  bool _ready = false;
   int _currentPage = 1;
   bool _showBars = true;
   String _readingTheme = 'day'; // day, sepia, mint, night
@@ -47,6 +49,9 @@ class _MushafScreenState extends State<MushafScreen> {
 
   bool _isPlaying = false;
   int _playingIndex = -1;
+  AyahItem? _playingAyahItem;
+  bool _programmaticTurn = false;
+  Timer? _scrollAudioDebounce;
   int _currentRepeatDone = 0;
   StreamSubscription? _completeSub;
 
@@ -84,6 +89,7 @@ class _MushafScreenState extends State<MushafScreen> {
       _showSideRibbon = srib;
       _bookmarks = bms;
       _loadPageMeta(_currentPage);
+      _ready = true;
     });
     _pageController.jumpToPage(_currentPage - 1);
   }
@@ -97,6 +103,7 @@ class _MushafScreenState extends State<MushafScreen> {
   void dispose() {
     _completeSub?.cancel();
     _audio.dispose();
+    _scrollAudioDebounce?.cancel();
     _autoScrollTimer?.cancel();
     _continuousScroll.dispose();
     _pageController.dispose();
@@ -107,7 +114,7 @@ class _MushafScreenState extends State<MushafScreen> {
   void _goToPage(int page) {
     final target = page.clamp(1, 604);
     if (_scrollMode == 'vertical_continuous') {
-      final pageHeight = MediaQuery.of(context).size.width * 1.4 * 0.91;
+      final pageHeight = MediaQuery.of(context).size.width * (_hideBorder ? 1.585 : 1.356);
       if (_continuousScroll.hasClients) {
         _continuousScroll.jumpTo((target - 1) * pageHeight);
       }
@@ -154,14 +161,23 @@ class _MushafScreenState extends State<MushafScreen> {
 
   void _onPageChanged(int index) {
     final page = index + 1;
+    final bool wasProgrammatic = _programmaticTurn;
+    _programmaticTurn = false;
     setState(() {
       _currentPage = page;
       _selectedAyah = null;
       _revealedAyahKeys.clear();
       _loadPageMeta(page);
-      if (!_isPlaying) _playingIndex = -1;
+      if (!_isPlaying) {
+        _playingIndex = -1;
+        _playingAyahItem = null;
+      }
     });
     _storage.saveLastPage(page);
+    // إذا قلب المستخدم الصفحة يدوياً أثناء التلاوة -> ينتقل القارئ والتظليل تلقائياً لأول آية في الصفحة الجديدة
+    if (_isPlaying && !wasProgrammatic && _pageAyahs.isNotEmpty) {
+      _playFromAyahIndex(0);
+    }
   }
 
   String _ayahKey(int s, int a) => '$s:$a';
@@ -193,6 +209,7 @@ class _MushafScreenState extends State<MushafScreen> {
     setState(() {
       _isPlaying = true;
       _playingIndex = idx;
+      _playingAyahItem = item;
       _currentRepeatDone = 0;
       if (_hifzMaskMode) {
         _revealedAyahKeys.add(_ayahKey(item.surah, item.ayah));
@@ -203,6 +220,7 @@ class _MushafScreenState extends State<MushafScreen> {
       setState(() {
         _isPlaying = false;
         _playingIndex = -1;
+        _playingAyahItem = null;
       });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
     }
@@ -219,6 +237,7 @@ class _MushafScreenState extends State<MushafScreen> {
     if (_playingIndex + 1 < _pageAyahs.length) {
       await _playFromAyahIndex(_playingIndex + 1);
     } else if (_currentPage < 604) {
+      _programmaticTurn = true;
       _goToPage(_currentPage + 1);
       await Future.delayed(const Duration(milliseconds: 280));
       if (mounted && _pageAyahs.isNotEmpty) {
@@ -228,6 +247,7 @@ class _MushafScreenState extends State<MushafScreen> {
       setState(() {
         _isPlaying = false;
         _playingIndex = -1;
+        _playingAyahItem = null;
       });
     }
   }
@@ -238,6 +258,7 @@ class _MushafScreenState extends State<MushafScreen> {
       setState(() {
         _isPlaying = false;
         _playingIndex = -1;
+        _playingAyahItem = null;
       });
     } else {
       int startIdx = 0;
@@ -643,7 +664,33 @@ class _MushafScreenState extends State<MushafScreen> {
     );
   }
 
-  void _openSearchSheet() {
+  List<SurahInfo> _matchSurahsByVoiceOrText(String raw) {
+    var cleaned = QuranDataService.normalizeArabic(raw)
+        .replaceAll('اريد ', '')
+        .replaceAll('افتح ', '')
+        .replaceAll('سوره ', '')
+        .replaceAll('سورة ', '')
+        .trim();
+    if (cleaned.length < 2) return const [];
+    final noAl = cleaned.startsWith('ال') ? cleaned.substring(2) : cleaned;
+    final out = <SurahInfo>[];
+    for (final s in kSurahs) {
+      final sn = QuranDataService.normalizeArabic(s.name);
+      final snNoAl = sn.startsWith('ال') ? sn.substring(2) : sn;
+      if (sn == cleaned || snNoAl == noAl || sn.contains(cleaned) || (noAl.length >= 2 && snNoAl.contains(noAl))) {
+        out.add(s);
+      }
+    }
+    return out.take(5).toList();
+  }
+
+  void _openSearchSheet({bool startVoiceImmediately = false}) {
+    final ctrl = TextEditingController();
+    final speech = stt.SpeechToText();
+    bool listening = false;
+    bool voiceInitStarted = false;
+    String voiceStatus = 'اضغط الميكروفون وانطق اسم السورة أو اتلُ بداية الآية (يعمل دون نت عند توفر حزمة العربية)';
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -651,30 +698,182 @@ class _MushafScreenState extends State<MushafScreen> {
       builder: (ctx) {
         String q = '';
         return StatefulBuilder(builder: (ctx, setS) {
+          Future<void> toggleVoice() async {
+            if (listening) {
+              await speech.stop();
+              if (ctx.mounted) {
+                setS(() {
+                  listening = false;
+                  voiceStatus = 'تم إيقاف الاستماع';
+                });
+              }
+              return;
+            }
+            final ok = await speech.initialize(
+              onStatus: (st) {
+                if ((st == 'done' || st == 'notListening') && ctx.mounted) {
+                  setS(() => listening = false);
+                }
+              },
+              onError: (err) {
+                if (ctx.mounted) {
+                  setS(() {
+                    listening = false;
+                    voiceStatus = 'تعذر التعرف الصوتي — تأكد من إذن الميكروفون أو حزمة العربية دون إنترنت';
+                  });
+                }
+              },
+            );
+            if (!ok) {
+              if (ctx.mounted) {
+                setS(() => voiceStatus = 'التعرف الصوتي غير متاح على هذا الجهاز أو يحتاج إذن الميكروفون');
+              }
+              return;
+            }
+            if (ctx.mounted) {
+              setS(() {
+                listening = true;
+                voiceStatus = 'جاري الاستماع الآن... انطق اسم السورة أو اتلُ الآية';
+              });
+            }
+            // Prefer on-device offline Arabic recognition first; Android automatically uses offline pack if installed
+            await speech.listen(
+              localeId: 'ar_SA',
+              listenMode: stt.ListenMode.search,
+              partialResults: true,
+              onDevice: false,
+              onResult: (res) {
+                if (!ctx.mounted) return;
+                final spoken = res.recognizedWords.trim();
+                if (spoken.isNotEmpty) {
+                  ctrl.text = spoken;
+                  ctrl.selection = TextSelection.fromPosition(TextPosition(offset: spoken.length));
+                  setS(() {
+                    q = spoken;
+                    if (res.finalResult) {
+                      listening = false;
+                      voiceStatus = 'تم التعرف: «$spoken»';
+                    }
+                  });
+                }
+              },
+            );
+          }
+
+          if (startVoiceImmediately && !voiceInitStarted) {
+            voiceInitStarted = true;
+            Future.microtask(toggleVoice);
+          }
+
+          final matchedSurahs = _matchSurahsByVoiceOrText(q);
           final results = QuranDataService.instance.search(q);
+
           return Directionality(
             textDirection: TextDirection.rtl,
             child: Padding(
               padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
               child: SizedBox(
-                height: MediaQuery.of(ctx).size.height * 0.78,
+                height: MediaQuery.of(ctx).size.height * 0.82,
                 child: Column(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: TextField(
-                        autofocus: true,
-                        decoration: const InputDecoration(
-                          hintText: 'ابحث عن أي آية (بدون تشكيل)...',
-                          prefixIcon: Icon(Icons.search),
-                          border: OutlineInputBorder(),
-                        ),
-                        onChanged: (val) => setS(() => q = val),
+                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: ctrl,
+                              autofocus: !startVoiceImmediately,
+                              decoration: InputDecoration(
+                                hintText: 'ابحث بكتابة أو بنطق اسم السورة أو الآية...',
+                                prefixIcon: const Icon(Icons.search),
+                                suffixIcon: q.isNotEmpty
+                                    ? IconButton(
+                                        icon: const Icon(Icons.clear, size: 18),
+                                        onPressed: () {
+                                          ctrl.clear();
+                                          setS(() => q = '');
+                                        },
+                                      )
+                                    : null,
+                                border: const OutlineInputBorder(),
+                              ),
+                              onChanged: (val) => setS(() => q = val),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Material(
+                            color: listening ? Colors.red.shade700 : const Color(0xFF0B3B2E),
+                            shape: const CircleBorder(),
+                            child: IconButton(
+                              tooltip: listening ? 'إيقاف الاستماع' : 'بحث صوتي',
+                              icon: Icon(
+                                listening ? Icons.stop : Icons.mic,
+                                color: const Color(0xFFE5C158),
+                              ),
+                              onPressed: toggleVoice,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                      child: Row(
+                        children: [
+                          Icon(
+                            listening ? Icons.graphic_eq : Icons.mic_none,
+                            size: 16,
+                            color: listening ? Colors.red.shade700 : const Color(0xFF0B3B2E),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              voiceStatus,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: listening ? Colors.red.shade700 : Colors.black54,
+                                fontWeight: listening ? FontWeight.bold : FontWeight.normal,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (matchedSurahs.isNotEmpty)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                        color: const Color(0x180B3B2E),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: matchedSurahs.map((s) {
+                            return ActionChip(
+                              avatar: const Icon(Icons.menu_book, size: 16, color: Color(0xFFE5C158)),
+                              backgroundColor: const Color(0xFF0B3B2E),
+                              label: Text('سورة ${s.name} (ص ${s.startPage})',
+                                  style: const TextStyle(color: Colors.white, fontSize: 12)),
+                              onPressed: () {
+                                speech.stop();
+                                Navigator.pop(ctx);
+                                _goToPage(s.startPage);
+                              },
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    const Divider(height: 1),
                     Expanded(
                       child: results.isEmpty
-                          ? Center(child: Text(q.length < 2 ? 'اكتب كلمتين أو أكثر للبحث الفوري' : 'لا توجد نتائج'))
+                          ? Center(
+                              child: Text(
+                                q.length < 2
+                                    ? 'اكتب أو اضغط الميكروفون وانطق اسم السورة أو بداية الآية'
+                                    : (matchedSurahs.isNotEmpty ? 'اختر السورة من الأعلى' : 'لا توجد نتائج مطابقة'),
+                                textAlign: TextAlign.center,
+                              ),
+                            )
                           : ListView.separated(
                               itemCount: results.length,
                               separatorBuilder: (_, __) => const Divider(height: 1),
@@ -684,6 +883,7 @@ class _MushafScreenState extends State<MushafScreen> {
                                   title: Text(a.text, maxLines: 2, overflow: TextOverflow.ellipsis),
                                   subtitle: Text('سورة ${surahNameByNumber(a.surah)} • آية ${a.ayah} • صفحة ${a.page}'),
                                   onTap: () {
+                                    speech.stop();
                                     Navigator.pop(ctx);
                                     _goToPage(a.page);
                                     Future.delayed(const Duration(milliseconds: 220), () {
@@ -701,7 +901,10 @@ class _MushafScreenState extends State<MushafScreen> {
           );
         });
       },
-    );
+    ).whenComplete(() {
+      speech.stop();
+      ctrl.dispose();
+    });
   }
 
   void _openBookmarksSheet({String? prefillNote}) {
@@ -920,6 +1123,7 @@ class _MushafScreenState extends State<MushafScreen> {
             ),
             const Divider(color: Color(0x33FFFFFF)),
             _DrawerTile(icon: Icons.search, title: 'بحث في نصوص الآيات', onTap: () { Navigator.pop(context); _openSearchSheet(); }),
+            _DrawerTile(icon: Icons.mic, title: 'البحث الصوتي (سورة أو آية)', onTap: () { Navigator.pop(context); _openSearchSheet(startVoiceImmediately: true); }),
             _DrawerTile(icon: Icons.bookmark, title: 'العلامات المرجعية', onTap: () { Navigator.pop(context); _openBookmarksSheet(); }),
             _DrawerTile(icon: Icons.splitscreen, title: _splitTafsirMode ? 'إغلاق الشاشة المقسومة للتفسير' : 'عرض التفسير أسفل الصفحة', onTap: () {
               Navigator.pop(context);
@@ -1200,32 +1404,55 @@ class _MushafScreenState extends State<MushafScreen> {
     );
 
     if (continuous) {
-      // قصّ الهامش الزخرفي العلوي والسفلي تماماً لتلتحم السطور كأنها ورقة واحدة متصلة بلا فواصل
-      Widget seamless = ClipRect(
-        child: Align(
-          alignment: Alignment.center,
-          heightFactor: 0.91,
-          child: pageStack,
+      // قصّ الهامش والفاصل العلوي والسفلي تماماً (y: 0.132..0.868) لتلتحم السطور كأنها سطر بعد سطر
+      // مع التحام الإطار الجانبي بسلاسة، وعند إخفاء النقش يختفي الإطار الجانبي أيضاً
+      final bool isOpening = pageNum == 1 || pageNum == 2;
+      if (isOpening) {
+        return pageStack;
+      }
+      final double wFactor = _hideBorder ? 0.652 : 0.760;
+      final double hFactor = 0.736;
+      return SizedBox(
+        width: MediaQuery.of(context).size.width,
+        child: FittedBox(
+          fit: BoxFit.fitWidth,
+          child: ClipRect(
+            child: Align(
+              alignment: const Alignment(0.015, 0.002),
+              widthFactor: wFactor,
+              heightFactor: hFactor,
+              child: SizedBox(
+                width: 1000,
+                height: 1400,
+                child: pageStack,
+              ),
+            ),
+          ),
         ),
       );
-      if (_hideBorder) {
-        seamless = ClipRect(child: Transform.scale(scale: 1.16, child: seamless));
-      }
-      return seamless;
     }
 
     if (_hideBorder) {
-      // وضع ملء الشاشة بالآيات (تكبير دقيق يخفي النقش الجانبي دون قص أي حرف)
+      // وضع النقر المزدوج (ملء شاشة الهاتف بالكامل من الرأس إلى الأسفل بدون أي نقش أو إطار)
+      final bool isOpening = pageNum == 1 || pageNum == 2;
+      final double wFactor = isOpening ? 0.48 : 0.652;
+      final double hFactor = isOpening ? 0.38 : 0.740;
       return InteractiveViewer(
         minScale: 1.0,
         maxScale: 3.0,
         child: SizedBox.expand(
-          child: ClipRect(
-            child: FittedBox(
-              fit: BoxFit.cover,
-              child: SizedBox(
-                width: MediaQuery.of(context).size.width * 1.15,
-                child: pageStack,
+          child: FittedBox(
+            fit: BoxFit.fill,
+            child: ClipRect(
+              child: Align(
+                alignment: const Alignment(0.015, 0.002),
+                widthFactor: wFactor,
+                heightFactor: hFactor,
+                child: SizedBox(
+                  width: 1000,
+                  height: 1400,
+                  child: pageStack,
+                ),
               ),
             ),
           ),
@@ -1245,8 +1472,7 @@ class _MushafScreenState extends State<MushafScreen> {
     final surah = surahForPage(_currentPage);
     final juz = juzForPage(_currentPage);
     final filter = _pageColorFilter();
-    final AyahItem? playingAyah =
-        (_isPlaying && _playingIndex >= 0 && _playingIndex < _pageAyahs.length) ? _pageAyahs[_playingIndex] : null;
+    final AyahItem? playingAyah = _isPlaying ? _playingAyahItem : null;
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -1254,7 +1480,9 @@ class _MushafScreenState extends State<MushafScreen> {
         key: _scaffoldKey,
         backgroundColor: _pageBgColor(),
         drawer: _buildDrawer(),
-        body: SafeArea(
+        body: !_ready
+            ? const Center(child: CircularProgressIndicator(color: Color(0xFF0B3B2E)))
+            : SafeArea(
           child: Stack(
             children: [
               Column(
@@ -1265,7 +1493,7 @@ class _MushafScreenState extends State<MushafScreen> {
                         ? NotificationListener<ScrollNotification>(
                             onNotification: (n) {
                               if (n is ScrollUpdateNotification && _continuousScroll.hasClients) {
-                                final pageH = MediaQuery.of(context).size.width * 1.4 * 0.91;
+                                final pageH = MediaQuery.of(context).size.width * (_hideBorder ? 1.585 : 1.356);
                                 if (pageH > 0) {
                                   final est = ((_continuousScroll.offset + pageH * 0.4) / pageH).floor() + 1;
                                   if (est >= 1 && est <= 604 && est != _currentPage) {
@@ -1274,6 +1502,15 @@ class _MushafScreenState extends State<MushafScreen> {
                                       _loadPageMeta(est);
                                     });
                                     _storage.saveLastPage(est);
+                                    if (_isPlaying && !_programmaticTurn) {
+                                      _scrollAudioDebounce?.cancel();
+                                      _scrollAudioDebounce = Timer(const Duration(milliseconds: 400), () {
+                                        if (mounted && _isPlaying && _pageAyahs.isNotEmpty) {
+                                          final alreadyOnPage = _playingAyahItem != null && _playingAyahItem!.page == _currentPage;
+                                          if (!alreadyOnPage) _playFromAyahIndex(0);
+                                        }
+                                      });
+                                    }
                                   }
                                 }
                               }
@@ -1487,6 +1724,11 @@ class _MushafScreenState extends State<MushafScreen> {
                           icon: const Icon(Icons.share, color: Colors.white),
                           tooltip: 'مشاركة الصفحة',
                           onPressed: _shareCurrentPage,
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.mic, color: Color(0xFFE5C158)),
+                          tooltip: 'بحث صوتي',
+                          onPressed: () => _openSearchSheet(startVoiceImmediately: true),
                         ),
                         IconButton(
                           icon: const Icon(Icons.search, color: Colors.white),

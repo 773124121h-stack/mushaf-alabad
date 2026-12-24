@@ -9,58 +9,58 @@ QURAN_DATA = "assets/data/quran_data.json"
 OUT_COORDS = "assets/data/ayah_coords.json"
 
 
-def find_inner_box(arr):
-    """Detect the tight inner white text box inside Mushaf Al-Abad's ornamental border."""
+def find_inner_box(arr, page_num):
+    """Detect the exact inner white text box inside Mushaf Al-Abad's ornamental border."""
     h, w, _ = arr.shape
     gray = arr.mean(axis=2)
-    dark = gray < 210
-    row_density = dark.mean(axis=1)
-    col_density = dark.mean(axis=0)
+    dark = gray < 180
 
-    # Mushaf Al-Abad default tight inner margins
-    x1, x2 = int(w * 0.075), int(w * 0.925)
-    y1, y2 = int(h * 0.055), int(h * 0.945)
-
-    # Left vertical border: scan 0%..18% for dense border, then find inner white gap
-    left_region = col_density[0:int(w * 0.18)]
-    if len(left_region) > 10 and left_region.max() > 0.30:
-        frame_peak = int(np.argmax(left_region))
-        for x in range(frame_peak, int(w * 0.22)):
-            if col_density[x] < 0.14:
-                x1 = x + 2
+    # Special ornate opening pages 1 & 2 (Al-Fatihah & Al-Baqarah start)
+    if page_num in (1, 2):
+        mid_col = dark[int(h * 0.36):int(h * 0.62), :].mean(axis=0)
+        mid_row = dark[:, int(w * 0.34):int(w * 0.66)].mean(axis=1)
+        cx, cy = w // 2, int(h * 0.50)
+        x1 = int(w * 0.25)
+        for x in range(cx, int(w * 0.14), -1):
+            if mid_col[x] > 0.55:
+                x1 = x + 6
                 break
-
-    # Right vertical border: scan 82%..100%
-    right_start = int(w * 0.82)
-    right_region = col_density[right_start:w]
-    if len(right_region) > 10 and right_region.max() > 0.30:
-        frame_peak = right_start + int(np.argmax(right_region))
-        for x in range(frame_peak, int(w * 0.78), -1):
-            if col_density[x] < 0.14:
-                x2 = x - 2
+        x2 = int(w * 0.75)
+        for x in range(cx, int(w * 0.86)):
+            if mid_col[x] > 0.55:
+                x2 = x - 6
                 break
-
-    # Top horizontal border: scan 0%..16%
-    top_region = row_density[0:int(h * 0.16)]
-    if len(top_region) > 10 and top_region.max() > 0.30:
-        frame_peak = int(np.argmax(top_region))
-        for y in range(frame_peak, int(h * 0.20)):
-            if row_density[y] < 0.14:
-                y1 = y + 2
+        y1 = int(h * 0.31)
+        for y in range(cy, int(h * 0.22), -1):
+            if mid_row[y] > 0.55:
+                y1 = y + 6
                 break
-
-    # Bottom horizontal border: scan 84%..100%
-    bot_start = int(h * 0.84)
-    bot_region = row_density[bot_start:h]
-    if len(bot_region) > 10 and bot_region.max() > 0.30:
-        frame_peak = bot_start + int(np.argmax(bot_region))
-        for y in range(frame_peak, int(h * 0.80), -1):
-            if row_density[y] < 0.14:
-                y2 = y - 2
+        y2 = int(h * 0.68)
+        for y in range(cy, int(h * 0.80)):
+            if mid_row[y] > 0.55:
+                y2 = y - 6
                 break
+        return x1, y1, x2, y2
 
-    if x2 - x1 < w * 0.55 or y2 - y1 < h * 0.55:
-        return int(w * 0.075), int(h * 0.055), int(w * 0.925), int(h * 0.945)
+    # Standard pages 3..604:
+    # Ornamental border is strictly inside:
+    #   left: x in [8%..22%], right: x in [78%..92%]
+    #   top:  y in [7%..15.5%], bottom: y in [84.5%..93%]
+    mid_col = dark[int(h * 0.22):int(h * 0.78), :].mean(axis=0)
+    mid_row = dark[:, int(w * 0.24):int(w * 0.76)].mean(axis=1)
+
+    l_band = np.where(mid_col[int(w * 0.08):int(w * 0.22)] > 0.55)[0]
+    r_band = np.where(mid_col[int(w * 0.78):int(w * 0.92)] > 0.55)[0]
+    t_band = np.where(mid_row[int(h * 0.07):int(h * 0.155)] > 0.55)[0]
+    b_band = np.where(mid_row[int(h * 0.845):int(h * 0.93)] > 0.55)[0]
+
+    x1 = (int(w * 0.08) + int(l_band[-1]) + 4) if len(l_band) else int(w * 0.186)
+    x2 = (int(w * 0.78) + int(r_band[0]) - 4) if len(r_band) else int(w * 0.830)
+    y1 = (int(h * 0.07) + int(t_band[-1]) + 4) if len(t_band) else int(h * 0.134)
+    y2 = (int(h * 0.845) + int(b_band[0]) - 4) if len(b_band) else int(h * 0.870)
+
+    if x2 - x1 < w * 0.50 or y2 - y1 < h * 0.55:
+        return int(w * 0.186), int(h * 0.134), int(w * 0.830), int(h * 0.870)
     return x1, y1, x2, y2
 
 
@@ -86,147 +86,88 @@ def detect_gold_banners(arr, x1, y1, x2, y2):
     return banners
 
 
-def segment_text_lines(arr, x1, y1, x2, y2, banners, expected_lines=15):
-    """Find exact horizontal calligraphy lines inside inner box, excluding Surah banners."""
-    sub_gray = arr[y1:y2, x1:x2].mean(axis=2)
-    ink = sub_gray < 200
-    for by1, by2 in banners:
-        ry1 = max(0, by1 - y1 - 4)
-        ry2 = min(ink.shape[0], by2 - y1 + 4)
-        ink[ry1:ry2, :] = False
-
-    row_ink = ink.mean(axis=1)
-    bands = []
-    in_band = False
-    start = 0
-    for i, val in enumerate(row_ink):
-        if val > 0.015 and not in_band:
-            in_band = True
-            start = i
-        elif val <= 0.010 and in_band:
-            in_band = False
-            if i - start >= 12:
-                bands.append((y1 + start, y1 + i))
-    if in_band and (len(row_ink) - start >= 12):
-        bands.append((y1 + start, y2))
-
-    merged = []
-    for b in bands:
-        if merged and b[0] - merged[-1][1] < 6:
-            merged[-1] = (merged[-1][0], b[1])
-        else:
-            merged.append(b)
-
-    if len(merged) >= 3:
-        final_lines = []
-        avg_h = (y2 - y1) / max(expected_lines, 1)
-        for ly1, ly2 in merged:
-            span = ly2 - ly1
-            if span > avg_h * 1.60:
-                n_split = max(2, int(round(span / avg_h)))
-                step = span / n_split
-                for k in range(n_split):
-                    final_lines.append((int(ly1 + k * step), int(ly1 + (k + 1) * step)))
-            else:
-                final_lines.append((ly1, ly2))
-        return final_lines
-
-    lines = []
-    step = (y2 - y1) / expected_lines
-    for k in range(expected_lines):
-        ly1 = int(y1 + k * step)
-        ly2 = int(y1 + (k + 1) * step)
-        cy = (ly1 + ly2) / 2
-        if any(by1 <= cy <= by2 for by1, by2 in banners):
-            continue
-        lines.append((ly1, ly2))
-    return lines
-
-
 def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
-    """Detect crimson-ringed dark-outlined Ayah rosettes using downsampled connected components."""
-    # Downsample 2x inside inner box for very fast & clean connected-component labeling
-    sub = arr[y1:y2:2, x1:x2:2].astype(np.int16)
-    sh, sw, _ = sub.shape
+    """Detect crimson-ringed dark-outlined Ayah rosettes and merge left+right arcs."""
+    ix1, iy1, ix2, iy2 = x1 + 2, y1 + 2, x2 - 2, y2 - 2
+    sub = arr[iy1:iy2, ix1:ix2].astype(np.int16)
     r, g, b = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
-    # Crimson ink in Ayah rosettes (also picks up red Lafz al-Jalalah, filtered below)
-    red = (r > 85) & (r - g > 28) & (r - b > 28) & (g < 145)
+    red = (r > 90) & (r - g > 30) & (r - b > 30) & (g < 145)
 
-    # Dilate 3x3 so broken pixels of a single rosette ring connect into one component
-    padded = np.pad(red, 1, mode='constant', constant_values=False)
-    dilated = (
-        padded[:-2, :-2] | padded[:-2, 1:-1] | padded[:-2, 2:] |
-        padded[1:-1, :-2] | padded[1:-1, 1:-1] | padded[1:-1, 2:] |
-        padded[2:, :-2] | padded[2:, 1:-1] | padded[2:, 2:]
+    H2 = (red.shape[0] // 2) * 2
+    W2 = (red.shape[1] // 2) * 2
+    if H2 < 4 or W2 < 4:
+        return []
+    red2 = red[:H2:2, :W2:2] | red[1:H2:2, :W2:2] | red[:H2:2, 1:W2:2] | red[1:H2:2, 1:W2:2]
+    rh, rw = red2.shape
+    pad = np.pad(red2, 1, mode='constant', constant_values=False)
+    dil = (
+        pad[:-2, :-2] | pad[:-2, 1:-1] | pad[:-2, 2:] |
+        pad[1:-1, :-2] | pad[1:-1, 1:-1] | pad[1:-1, 2:] |
+        pad[2:, :-2] | pad[2:, 1:-1] | pad[2:, 2:]
     )
 
-    visited = np.zeros((sh, sw), dtype=np.bool_)
-    ys, xs = np.where(dilated)
-    candidates = []
-
+    vis = np.zeros((rh, rw), dtype=np.bool_)
+    ys, xs = np.where(dil)
+    raw = []
     for sy, sx in zip(ys, xs):
-        if visited[sy, sx]:
+        if vis[sy, sx]:
             continue
         q = deque([(int(sy), int(sx))])
-        visited[sy, sx] = True
-        min_x = max_x = int(sx)
-        min_y = max_y = int(sy)
-        count = 0
+        vis[sy, sx] = True
+        mnx = mxx = int(sx)
+        mny = mxy = int(sy)
+        cnt = 0
         while q:
             cy, cx = q.popleft()
-            count += 1
-            if cx < min_x: min_x = cx
-            if cx > max_x: max_x = cx
-            if cy < min_y: min_y = cy
-            if cy > max_y: max_y = cy
+            cnt += 1
+            if cx < mnx: mnx = cx
+            if cx > mxx: mxx = cx
+            if cy < mny: mny = cy
+            if cy > mxy: mxy = cy
             for ny in (cy - 1, cy, cy + 1):
-                if 0 <= ny < sh:
+                if 0 <= ny < rh:
                     for nx in (cx - 1, cx, cx + 1):
-                        if 0 <= nx < sw and dilated[ny, nx] and not visited[ny, nx]:
-                            visited[ny, nx] = True
+                        if 0 <= nx < rw and dil[ny, nx] and not vis[ny, nx]:
+                            vis[ny, nx] = True
                             q.append((ny, nx))
-
-        # Back to full-resolution coordinates
-        bw = (max_x - min_x + 1) * 2
-        bh = (max_y - min_y + 1) * 2
-        if bw < 14 or bw > 76 or bh < 14 or bh > 80 or count < 8:
+        bw = (mxx - mnx + 1) * 2
+        bh = (mxy - mny + 1) * 2
+        if bw < 14 or bw > 68 or bh < 18 or bh > 74 or cnt < 9:
             continue
-        aspect = bw / max(bh, 1)
-        if aspect < 0.50 or aspect > 1.75:
-            continue
+        mx = ix1 + (mnx + mxx)
+        my = iy1 + (mny + mxy)
 
-        mx = x1 + (min_x + max_x)  # (avg * 2)
-        my = y1 + (min_y + max_y)
-
-        # Distinguish Ayah rosette (dark black outer outline + white center) from red word "الله"
-        py1, py2 = max(0, int(my) - 22), min(arr.shape[0], int(my) + 22)
-        px1, px2 = max(0, int(mx) - 20), min(arr.shape[1], int(mx) + 20)
+        py1, py2 = max(iy1, int(my) - 24), min(iy2, int(my) + 24)
+        px1, px2 = max(ix1, int(mx) - 20), min(ix2, int(mx) + 20)
         patch = arr[py1:py2, px1:px2].astype(np.int16)
         if patch.size == 0:
             continue
         pr, pg, pb = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
         pgray = (pr + pg + pb) / 3.0
-        # Pure black/dark-gray outline pixels (not red!)
-        dark_neutral = (pgray < 85) & ((pr - pg) < 25)
-        white_interior = pgray > 195
-        if dark_neutral.mean() >= 0.055 and white_interior.mean() >= 0.14:
-            candidates.append((float(mx), float(my), float(bw)))
+        # Ayah rosette has BLACK outer diamond ring + RED inner arc + WHITE numeral center
+        dark_neutral = (pgray < 85) & ((pr - pg) < 22)
+        red_px = (pr > 90) & (pr - pg > 30) & (pr - pb > 30)
+        cy1, cy2 = max(0, patch.shape[0] // 2 - 8), min(patch.shape[0], patch.shape[0] // 2 + 8)
+        cx1, cx2 = max(0, patch.shape[1] // 2 - 8), min(patch.shape[1], patch.shape[1] // 2 + 8)
+        center_white = (pgray[cy1:cy2, cx1:cx2] > 185).mean()
+        if dark_neutral.mean() >= 0.08 and red_px.mean() >= 0.04 and center_white >= 0.15:
+            raw.append((float(mx), float(my)))
 
-    # Merge any duplicate candidates within 26px
+    # Merge left+right crimson arcs of the same rosette (typically 25-36px apart horizontally)
     merged = []
-    for mx, my, bw in candidates:
+    for mx, my in raw:
         found = False
-        for idx, (ex, ey, ew, n) in enumerate(merged):
-            if abs(mx - ex) < 26 and abs(my - ey) < 26:
-                merged[idx] = ((ex * n + mx) / (n + 1), (ey * n + my) / (n + 1), max(ew, bw), n + 1)
+        for idx, (ex, ey, n) in enumerate(merged):
+            if abs(mx - ex) <= 46 and abs(my - ey) <= 22:
+                merged[idx] = ((ex * n + mx) / (n + 1), (ey * n + my) / (n + 1), n + 1)
                 found = True
                 break
         if not found:
-            merged.append((mx, my, bw, 1))
+            merged.append((mx, my, 1))
 
     # Assign each rosette to its nearest text line & sort RTL (line asc, x desc)
     assigned = []
-    for mx, my, bw, _ in merged:
+    for mx, my, _ in merged:
         best_li = None
         best_d = 9999.0
         for li, (ly1, ly2) in enumerate(lines):
@@ -236,28 +177,25 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
                 best_d = d
                 best_li = li
         if best_li is not None:
-            assigned.append((best_li, -mx, mx, my, bw))
+            assigned.append((best_li, -mx, mx, my))
     assigned.sort()
-    return [(li, mx, my, bw) for li, _, mx, my, bw in assigned]
+    return [(li, mx, my) for li, _, mx, my in assigned]
 
 
 def match_rosettes_dp(exp_ends, ros_positions, line_w):
-    """
-    Monotonic DP matching expected Ayah end positions (len N) to detected rosette positions (len M).
-    Returns dict {ayah_idx: ros_idx} for high-confidence anchors.
-    """
+    """Monotonic DP matching expected Ayah end positions (len N) to detected rosettes (len M)."""
     n = len(exp_ends)
     m = len(ros_positions)
     if n == 0 or m == 0:
         return {}
 
-    max_err = line_w * 0.95
+    max_err = line_w * 1.15
     skip_ayah_penalty = max_err * 1.05
-    skip_ros_penalty = max_err * 0.12
+    skip_ros_penalty = max_err * 0.10
 
     INF = 1e12
     dp = [[INF] * (m + 1) for _ in range(n + 1)]
-    back = [[0] * (m + 1) for _ in range(n + 1)]  # 1=match, 2=skip ayah, 3=skip ros
+    back = [[0] * (m + 1) for _ in range(n + 1)]
 
     for j in range(m + 1):
         dp[0][j] = j * skip_ros_penalty
@@ -269,15 +207,12 @@ def match_rosettes_dp(exp_ends, ros_positions, line_w):
 
     for i in range(1, n + 1):
         for j in range(1, m + 1):
-            # Option 2: skip ayah i-1
             best = dp[i - 1][j] + skip_ayah_penalty
             act = 2
-            # Option 3: skip rosette j-1
             v3 = dp[i][j - 1] + skip_ros_penalty
             if v3 < best:
                 best = v3
                 act = 3
-            # Option 1: match ayah i-1 with rosette j-1
             err = abs(ros_positions[j - 1] - exp_ends[i - 1])
             if err <= max_err:
                 v1 = dp[i - 1][j - 1] + err
@@ -305,7 +240,6 @@ def match_rosettes_dp(exp_ends, ros_positions, line_w):
 
 
 def linear_span_to_rects(start_pos, end_pos, lines, x1, x2, w, h):
-    """Convert linear RTL track interval [start_pos, end_pos] into normalized [x,y,w,h] rects."""
     line_w = float(x2 - x1)
     total_w = len(lines) * line_w
     s_pos = max(0.0, min(total_w, start_pos))
@@ -333,26 +267,39 @@ def build_rects_for_page(page_num, ayahs, img_path):
         img = Image.open(img_path).convert("RGB")
         arr = np.array(img)
         h, w, _ = arr.shape
-        x1, y1, x2, y2 = find_inner_box(arr)
+        x1, y1, x2, y2 = find_inner_box(arr, page_num)
         banners = detect_gold_banners(arr, x1, y1, x2, y2)
-        expected = 7 if page_num in (1, 2) else 15
-        lines = segment_text_lines(arr, x1, y1, x2, y2, banners, expected_lines=expected)
+        n_rows = 7 if page_num in (1, 2) else 15
+        step = (y2 - y1) / float(n_rows)
+        all_rows = [(int(y1 + i * step), int(y1 + (i + 1) * step)) for i in range(n_rows)]
+        # Exclude golden Surah banner rows (and Basmalah row immediately below non-Tawbah banners)
+        lines = []
+        skip_next_basmalah = False
+        has_new_surah_with_basmalah = any(a["a"] == 1 and a["s"] not in (1, 9) for a in ayahs)
+        for ly1, ly2 in all_rows:
+            cy = (ly1 + ly2) / 2.0
+            in_banner = any(by1 - 6 <= cy <= by2 + 6 for by1, by2 in banners)
+            if in_banner:
+                if has_new_surah_with_basmalah:
+                    skip_next_basmalah = True
+                continue
+            if skip_next_basmalah:
+                skip_next_basmalah = False
+                continue
+            lines.append((ly1, ly2))
+        if len(lines) < 2:
+            lines = all_rows
         rosettes = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines)
     else:
         w, h = 1000, 1400
-        x1, y1, x2, y2 = 75, 77, 925, 1323
-        step = (y2 - y1) / 15
+        x1, y1, x2, y2 = 186, 187, 830, 1218
+        step = (y2 - y1) / 15.0
         lines = [(int(y1 + i * step), int(y1 + (i + 1) * step)) for i in range(15)]
         rosettes = []
-
-    if not lines:
-        step = (y2 - y1) / 15
-        lines = [(int(y1 + i * step), int(y1 + (i + 1) * step)) for i in range(15)]
 
     line_w = float(x2 - x1)
     total_w = len(lines) * line_w
 
-    # Expected cumulative end positions based on character lengths
     lengths = [max(len(a["c"]), 8) for a in ayahs]
     total_chars = float(sum(lengths))
     exp_ends = []
@@ -361,28 +308,24 @@ def build_rects_for_page(page_num, ayahs, img_path):
         acc += (L / total_chars) * total_w
         exp_ends.append(acc)
 
-    # Convert detected rosettes to linear RTL track end-positions (right edge of rosette = end of ayah)
+    # Rosette left-edge position on RTL linear track (center - 22px covers the rosette cleanly)
     ros_positions = []
-    for li, mx, my, bw in rosettes:
-        # Linear position just past the left side of the rosette so highlight includes the rosette
-        pos = li * line_w + (x2 - (mx - bw * 0.45))
+    for li, mx, my in rosettes:
+        pos = li * line_w + (x2 - max(x1, mx - 22.0))
         pos = max(12.0, min(total_w, pos))
         ros_positions.append(pos)
 
-    # Anchor matching via monotonic DP
     if len(rosettes) == len(ayahs):
         matches = {i: i for i in range(len(ayahs))}
     else:
         matches = match_rosettes_dp(exp_ends, ros_positions, line_w)
 
-    # Build final snapped end positions with piecewise proportional interpolation between anchors
     n = len(ayahs)
     final_ends = [0.0] * n
     anchor_indices = sorted(matches.keys())
     for ai in anchor_indices:
         final_ends[ai] = ros_positions[matches[ai]]
 
-    # Fill segments between anchors (-1 .. a0 .. a1 .. n-1)
     prev_idx = -1
     prev_pos = 0.0
     for ai in anchor_indices + [n]:
@@ -392,7 +335,6 @@ def build_rects_for_page(page_num, ayahs, img_path):
         else:
             next_pos = final_ends[ai]
             end_i = ai - 1
-
         if end_i >= prev_idx + 1:
             seg_chars = sum(lengths[prev_idx + 1: end_i + 1])
             cur = prev_pos
@@ -404,7 +346,6 @@ def build_rects_for_page(page_num, ayahs, img_path):
             prev_idx = ai
             prev_pos = next_pos
 
-    # Ensure strictly monotonic
     out = []
     cur_start = 0.0
     for idx, ayah in enumerate(ayahs):
@@ -412,9 +353,8 @@ def build_rects_for_page(page_num, ayahs, img_path):
         rects = linear_span_to_rects(cur_start, end_p, lines, x1, x2, w, h)
         out.append({"s": ayah["s"], "a": ayah["a"], "r": rects})
         cur_start = end_p
-        # If very close to end of a line (< 26px remaining), snap next ayah start to beginning of next line
         rem = line_w - (cur_start % line_w)
-        if rem < 26.0 and cur_start + rem < total_w:
+        if rem < 28.0 and cur_start + rem < total_w:
             cur_start += rem
 
     return out, len(matches), n
@@ -427,6 +367,7 @@ def main():
     coords = {}
     total_snapped = 0
     total_ayahs = 0
+    exact_pages = 0
     for p in range(1, 605):
         p_str = str(p)
         img_path = os.path.join(PAGES_DIR, f"{p:03d}.webp")
@@ -435,13 +376,15 @@ def main():
         coords[p_str] = rects
         total_snapped += snapped
         total_ayahs += cnt
+        if cnt > 0 and snapped == cnt:
+            exact_pages += 1
         if p % 100 == 0:
-            print(f"Processed page {p}/604 (snapped {total_snapped}/{total_ayahs} ayahs so far)...")
+            print(f"Processed page {p}/604 (snapped {total_snapped}/{total_ayahs}, exact pages: {exact_pages})...")
 
     with open(OUT_COORDS, "w", encoding="utf-8") as f:
         json.dump(coords, f, separators=(",", ":"))
-    pct = (100.0 * total_snapped / max(total_ayahs, 1))
-    print(f"Saved {OUT_COORDS} ({os.path.getsize(OUT_COORDS)/(1024*1024):.2f} MB) | Rosette-snapped: {total_snapped}/{total_ayahs} ({pct:.1f}%)")
+    pct = 100.0 * total_snapped / max(total_ayahs, 1)
+    print(f"Saved {OUT_COORDS} ({os.path.getsize(OUT_COORDS)/(1024*1024):.2f} MB) | Exact pages: {exact_pages}/604 | Snapped ayahs: {total_snapped}/{total_ayahs} ({pct:.1f}%)")
 
 
 if __name__ == "__main__":

@@ -131,17 +131,51 @@ class QuranDataService {
     return null;
   }
 
+  static String normalizeVoiceQuery(String input) {
+    return normalizeArabic(input)
+        .replaceAll('الرحمان', 'الرحمن')
+        .replaceAll('السماوات', 'السموت')
+        .replaceAll('الصلاه', 'الصلوه')
+        .replaceAll('الزكاه', 'الزكوه')
+        .replaceAll('الحياه', 'الحيوه')
+        .replaceAll('هاؤلاء', 'هؤلاء')
+        .replaceAll('هؤلاء', 'هؤلاء')
+        .replaceAll('لاكن', 'لكن')
+        .replaceAll('ذالك', 'ذلك')
+        .replaceAll('هاذا', 'هذا')
+        .replaceAll('هاذه', 'هذه')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
   List<AyahItem> search(String query, {int limit = 80}) {
-    final q = normalizeArabic(query);
+    final q = normalizeVoiceQuery(query);
     if (q.length < 2) return const [];
-    final results = <AyahItem>[];
+    final exact = <AyahItem>[];
     for (final item in _allAyahs) {
       if (item.clean.contains(q)) {
-        results.add(item);
-        if (results.length >= limit) break;
+        exact.add(item);
+        if (exact.length >= limit) return exact;
       }
     }
-    return results;
+    if (exact.isNotEmpty) return exact;
+
+    // Fallback for voice recognition: match ayahs containing most spoken words
+    final words = q.split(' ').where((w) => w.length >= 2).toList();
+    if (words.length < 2) return exact;
+    final scored = <MapEntry<int, AyahItem>>[];
+    final minMatch = words.length == 2 ? 2 : (words.length * 0.65).ceil();
+    for (final item in _allAyahs) {
+      int hits = 0;
+      for (final w in words) {
+        if (item.clean.contains(w)) hits++;
+      }
+      if (hits >= minMatch) {
+        scored.add(MapEntry(hits, item));
+      }
+    }
+    scored.sort((a, b) => b.key.compareTo(a.key));
+    return scored.take(limit).map((e) => e.value).toList();
   }
 
   Future<File> _fullTafsirFile(String editionId) async {
