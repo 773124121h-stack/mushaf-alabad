@@ -102,7 +102,7 @@ class _MushafScreenState extends State<MushafScreen> {
     setState(() {
       _currentPage = last.clamp(1, 604);
       _readingTheme = theme;
-      _hideBorder = hideB;
+      _hideBorder = false;
       _brightness = bright.clamp(0.3, 1.0);
       _scrollMode = smode;
       _showSideRibbon = srib;
@@ -137,7 +137,7 @@ class _MushafScreenState extends State<MushafScreen> {
   void _scheduleBarsAutoHide() {
     _barsAutoHideTimer?.cancel();
     if (!_showBars) return;
-    _barsAutoHideTimer = Timer(const Duration(seconds: 4), () {
+    _barsAutoHideTimer = Timer(const Duration(milliseconds: 2500), () {
       if (!mounted) return;
       if (_showBars && _selectedAyah == null && !_splitTafsirMode) {
         setState(() => _showBars = false);
@@ -1461,10 +1461,6 @@ class _MushafScreenState extends State<MushafScreen> {
               ),
             ),
             const Divider(color: Color(0x33FFFFFF)),
-            _DrawerTile(icon: Icons.crop_free, title: _hideBorder ? 'إظهار النقش والإطار الزخرفي' : 'إخفاء النقش (تكبير الخط)', onTap: () {
-              Navigator.pop(context);
-              _toggleBorder();
-            }),
             _DrawerTile(icon: Icons.share, title: 'مشاركة الصفحة القرآنية كصورة', onTap: () {
               Navigator.pop(context);
               _shareCurrentPage();
@@ -1949,6 +1945,10 @@ class _MushafScreenState extends State<MushafScreen> {
                 child: _scrollMode == 'vertical_continuous'
                     ? NotificationListener<ScrollNotification>(
                         onNotification: (n) {
+                          if (n is ScrollStartNotification && n.dragDetails != null && _showBars && _selectedAyah == null && !_splitTafsirMode) {
+                            _barsAutoHideTimer?.cancel();
+                            setState(() => _showBars = false);
+                          }
                           if (n is ScrollUpdateNotification && _continuousScroll.hasClients) {
                             final pageH = _continuousPageExtent(context);
                             if (pageH > 0) {
@@ -2183,11 +2183,6 @@ class _MushafScreenState extends State<MushafScreen> {
                           ),
                         ),
                         IconButton(
-                          icon: Icon(_hideBorder ? Icons.fit_screen : Icons.crop_free, color: Colors.white),
-                          tooltip: _hideBorder ? 'إظهار النقش' : 'إخفاء النقش وتكبير الخط',
-                          onPressed: _toggleBorder,
-                        ),
-                        IconButton(
                           icon: const Icon(Icons.share, color: Colors.white),
                           tooltip: 'مشاركة الصفحة',
                           onPressed: _shareCurrentPage,
@@ -2331,12 +2326,17 @@ class _AyahOverlayPainter extends CustomPainter {
     Color borderColor,
     Color textColor,
   ) {
+    final double frameLeft = outerBox.left * size.width;
+    final double frameRight = innerBox.left * size.width;
+    final double frameW = (frameRight - frameLeft).clamp(24.0, 70.0);
+    final double badgeThick = (frameW - 8.0).clamp(22.0, 36.0);
+
     final tp = TextPainter(
       text: TextSpan(
         text: label,
         style: TextStyle(
           color: textColor,
-          fontSize: 16,
+          fontSize: 17,
           fontWeight: FontWeight.bold,
           height: 1.0,
         ),
@@ -2344,15 +2344,19 @@ class _AyahOverlayPainter extends CustomPainter {
       textDirection: TextDirection.rtl,
     )..layout();
 
-    final double padX = 8;
-    final double padY = 4;
-    final double bw = tp.width + padX * 2;
-    final double bh = tp.height + padY * 2;
-    final double leftAnchor = (hideBorder ? innerBox.left : outerBox.left) * size.width + 4;
-    final double topY = (anchorRect.top + (anchorRect.height - bh) / 2)
-        .clamp(innerBox.top * size.height + 2, innerBox.bottom * size.height - bh - 2);
+    final double padLen = 10;
+    final double badgeLen = tp.width + padLen * 2;
+    final double cx = (frameLeft + frameRight) / 2.0;
+    final double cy = (anchorRect.top + anchorRect.height / 2.0).clamp(
+      innerBox.top * size.height + badgeLen / 2.0 + 4,
+      innerBox.bottom * size.height - badgeLen / 2.0 - 4,
+    );
+
+    canvas.save();
+    canvas.translate(cx, cy);
+    canvas.rotate(-1.57079632679); // -90 deg: vertical strictly along the ornamental frame (0px over Quranic text!)
     final badgeRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(leftAnchor, topY, bw, bh),
+      Rect.fromCenter(center: Offset.zero, width: badgeLen, height: badgeThick),
       const Radius.circular(10),
     );
     canvas.drawRRect(badgeRect, Paint()..color = bgColor);
@@ -2361,9 +2365,10 @@ class _AyahOverlayPainter extends CustomPainter {
       Paint()
         ..color = borderColor
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6,
+        ..strokeWidth = 1.8,
     );
-    tp.paint(canvas, Offset(leftAnchor + padX, topY + padY));
+    tp.paint(canvas, Offset(-tp.width / 2.0, -tp.height / 2.0));
+    canvas.restore();
   }
 
   @override
@@ -2413,11 +2418,7 @@ class _AyahOverlayPainter extends CustomPainter {
           canvas.drawRRect(rr, selectPaint);
         }
 
-        if (!isMasked && isSajdah) {
-          canvas.drawLine(Offset(r.left, r.bottom - 1), Offset(r.right, r.bottom - 1), sajdahUnderline);
-        } else if (!isMasked && saktahLabel != null) {
-          canvas.drawLine(Offset(r.left, r.bottom - 1), Offset(r.right, r.bottom - 1), saktahUnderline);
-        }
+
       }
 
       if (!isMasked && isSajdah && lastRect != null) {

@@ -405,7 +405,87 @@ def layout_section(ayahs, lines, rosettes, x1, x2, w, h, arr=None):
     return out, len(matches)
 
 
-def build_rects_for_page(page_num, ayahs, img_path):
+def build_rasm_special(page_num, ayahs, arr, x1, y1, x2, y2, w, h):
+    """Exact layout for the calligraphic-art opening pages of Mushaf Al-Abad bil-Rasm."""
+    step = (y2 - y1) / 15.0
+    all_rows = [(int(y1 + i * step), int(y1 + (i + 1) * step)) for i in range(15)]
+
+    def _rect(lx, ty, rx, by):
+        return [round(lx / w, 4), round(ty / h, 4), round((rx - lx) / w, 4), round((by - ty) / h, 4)]
+
+    if page_num == 208:
+        lines = all_rows[1:]
+        ros = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines)
+        return layout_section(ayahs, lines, ros, x1, x2, w, h, arr=arr)
+
+    if page_num == 531:
+        grp1 = [a for a in ayahs if a["s"] == 54]
+        grp2 = [a for a in ayahs if a["s"] == 55]
+        lines1 = all_rows[0:4]
+        ros1 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines1)
+        out1, sn1 = layout_section(grp1, lines1, ros1, x1, x2, w, h, arr=arr)
+        cy1, cy2 = all_rows[6][0], all_rows[7][1]
+        iw = x2 - x1
+        out_art = [
+            {"s": 55, "a": 1, "r": [_rect(x1 + iw * 0.67, cy1, x2, cy2)]},
+            {"s": 55, "a": 2, "r": [_rect(x1 + iw * 0.34, cy1, x1 + iw * 0.67, cy2)]},
+            {"s": 55, "a": 3, "r": [_rect(x1, cy1, x1 + iw * 0.34, cy2)]},
+        ]
+        lines2 = all_rows[8:15]
+        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2)
+        out2, sn2 = layout_section(grp2[3:], lines2, ros2, x1, x2, w, h, arr=arr)
+        return out1 + out_art + out2, sn1 + 3 + sn2
+
+    if page_num == 564:
+        grp1 = [a for a in ayahs if a["s"] == 67]
+        grp2 = [a for a in ayahs if a["s"] == 68]
+        lines1 = all_rows[0:4]
+        ros1 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines1)
+        out1, sn1 = layout_section(grp1, lines1, ros1, x1, x2, w, h, arr=arr)
+        cy1, cy2 = all_rows[6][0], all_rows[7][1]
+        out_art = [{"s": 68, "a": 1, "r": [_rect(x1, cy1, x2, cy2)]}]
+        lines2 = all_rows[8:15]
+        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2)
+        out2, sn2 = layout_section(grp2[1:], lines2, ros2, x1, x2, w, h, arr=arr)
+        return out1 + out_art + out2, sn1 + 1 + sn2
+
+    if page_num == 515:
+        grp1 = [a for a in ayahs if a["s"] == 48]
+        grp2 = [a for a in ayahs if a["s"] == 49]
+        out1 = [{"s": 48, "a": grp1[0]["a"], "r": [_rect(x1, all_rows[r][0], x2, all_rows[r][1]) for r in range(0, 6)]}]
+        lines2 = all_rows[8:15]
+        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2)
+        out2, sn2 = layout_section(grp2, lines2, ros2, x1, x2, w, h, arr=arr)
+        return out1 + out2, 1 + sn2
+
+    if page_num == 312:
+        grp1 = [a for a in ayahs if a["s"] == 19]
+        grp2 = [a for a in ayahs if a["s"] == 20]
+        lines1 = all_rows[0:4]
+        ros1 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines1)
+        out1, sn1 = layout_section(grp1, lines1, ros1, x1, x2, w, h, arr=arr)
+        iw = x2 - x1
+        out_art = [{"s": 20, "a": 1, "r": [_rect(x1 + iw * 0.20, all_rows[6][0], x1 + iw * 0.80, all_rows[6][1])]}]
+        lines2 = all_rows[7:15]
+        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2)
+        out2, sn2 = layout_section(grp2[1:], lines2, ros2, x1, x2, w, h, arr=arr)
+        return out1 + out_art + out2, sn1 + 1 + sn2
+
+    if page_num == 440:
+        grp1 = [a for a in ayahs if a["s"] == 35]
+        grp2 = [a for a in ayahs if a["s"] == 36]
+        out1 = [{"s": 35, "a": grp1[0]["a"], "r": [_rect(x1, all_rows[r][0], x2, all_rows[r][1]) for r in range(0, 4)]}]
+        iw = x2 - x1
+        out_art = [{"s": 36, "a": 1, "r": [_rect(x1 + iw * 0.28, all_rows[6][0], x1 + iw * 0.72, all_rows[7][0] + int(step * 0.35))]}]
+        lines2 = all_rows[7:15]
+        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2)
+        out2, sn2 = layout_section(grp2[1:], lines2, ros2, x1, x2, w, h, arr=arr)
+        return out1 + out_art + out2, 1 + sn2
+
+    return None
+
+
+def build_rects_for_page(page_num, ayahs, img_path, is_rasm=False):
     default_box = [0.180, 0.132, 0.830, 0.870, 0.130, 0.094, 0.880, 0.910]
     if not ayahs:
         return [], default_box, 0, 0
@@ -429,6 +509,12 @@ def build_rects_for_page(page_num, ayahs, img_path):
         round(x1 / w, 4), round(y1 / h, 4), round(x2 / w, 4), round(y2 / h, 4),
         round(ox1 / w, 4), round(oy1 / h, 4), round(ox2 / w, 4), round(oy2 / h, 4),
     ]
+
+    if is_rasm and arr is not None:
+        special = build_rasm_special(page_num, ayahs, arr, x1, y1, x2, y2, w, h)
+        if special is not None:
+            out_sp, sn_sp = special
+            return out_sp, box_norm, sn_sp, len(ayahs)
 
     n_rows = 7 if page_num in (1, 2) else 15
     step = (y2 - y1) / float(n_rows)
@@ -542,7 +628,7 @@ def main():
             p_str = str(p)
             ayahs = qdata.get(p_str, [])
             img_path = os.path.join(PAGES_RASM_DIR, fname)
-            rects, box_norm, snapped, cnt = build_rects_for_page(p, ayahs, img_path)
+            rects, box_norm, snapped, cnt = build_rects_for_page(p, ayahs, img_path, is_rasm=True)
             coords_rasm[p_str] = rects
             boxes_rasm[p_str] = box_norm
             rasm_snapped += snapped
