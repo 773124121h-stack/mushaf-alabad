@@ -1623,16 +1623,6 @@ class _MushafScreenState extends State<MushafScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 16),
-            const Divider(color: Color(0x1FFFFFFF)),
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
-              child: Text(
-                'تصميم التطبيق: حذيفة زايد',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Color(0x55FFFFFF), fontSize: 11),
-              ),
-            ),
           ],
         ),
       ),
