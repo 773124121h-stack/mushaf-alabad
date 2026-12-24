@@ -5,9 +5,12 @@ import numpy as np
 from PIL import Image
 
 PAGES_DIR = "assets/pages"
+PAGES_RASM_DIR = "assets/pages_plain"
 QURAN_DATA = "assets/data/quran_data.json"
 OUT_COORDS = "assets/data/ayah_coords.json"
 OUT_BOXES = "assets/data/page_boxes.json"
+OUT_COORDS_RASM = "assets/data/ayah_coords_rasm.json"
+OUT_BOXES_RASM = "assets/data/page_boxes_rasm.json"
 
 
 def find_inner_box(arr, page_num):
@@ -90,13 +93,17 @@ def find_outer_box(arr, page_num, inner_box):
     return ox1, oy1, ox2, oy2
 
 
-def detect_gold_banners(arr, x1, y1, x2, y2):
-    """Detect golden/olive Surah header banner vertical ranges inside inner box."""
+def detect_gold_banners(arr, x1, y1, x2, y2, max_banners=99):
+    """Detect golden/olive Surah header banner vertical ranges inside inner box.
+    Capped by max_banners (number of Surah starts on the page) so golden calligraphic
+    openings (like Qaf, Ar-Rahman, Al-Qalam) are never mistaken for a second banner."""
+    if max_banners <= 0:
+        return []
     sub = arr[y1:y2, x1:x2].astype(np.int16)
     r, g, b = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
     gold = (r > 95) & (g > 90) & (((r + g) // 2 - b) > 26)
     row_gold = gold.mean(axis=1)
-    banners = []
+    cands = []
     in_band = False
     start = 0
     for i, val in enumerate(row_gold):
@@ -105,11 +112,16 @@ def detect_gold_banners(arr, x1, y1, x2, y2):
             start = i
         elif val <= 0.12 and in_band:
             in_band = False
-            if i - start >= 18:
-                banners.append((y1 + start, y1 + i))
-    if in_band and (len(row_gold) - start >= 18):
-        banners.append((y1 + start, y2))
-    return banners
+            h_band = i - start
+            if h_band >= 28:
+                score = float(row_gold[start:i].mean()) * min(h_band, 80)
+                cands.append((score, y1 + start, y1 + i))
+    if in_band and (len(row_gold) - start >= 28):
+        h_band = len(row_gold) - start
+        score = float(row_gold[start:].mean()) * min(h_band, 80)
+        cands.append((score, y1 + start, y2))
+    cands.sort(key=lambda t: -t[0])
+    return sorted([(a, b) for _, a, b in cands[:max_banners]])
 
 
 def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
@@ -282,7 +294,20 @@ def linear_span_to_rects(start_pos, end_pos, lines, x1, x2, w, h):
     return rects
 
 
-def layout_section(ayahs, lines, rosettes, x1, x2, w, h):
+def _line_has_text_left_of(arr, ly1, ly2, x1, rx_limit):
+    if arr is None or rx_limit <= x1 + 36:
+        return False
+    sub = arr[ly1 + 6:max(ly1 + 7, ly2 - 6), x1 + 6:int(rx_limit) - 14].astype(np.int16)
+    if sub.size == 0:
+        return False
+    r, g, b = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
+    gray = (r + g + b) / 3.0
+    gold = (r > 95) & (g > 90) & (((r + g) // 2 - b) > 26)
+    dark_text = (gray < 90) & (~gold)
+    return dark_text.mean() >= 0.060
+
+
+def layout_section(ayahs, lines, rosettes, x1, x2, w, h, arr=None):
     """Layout a single Surah section (bounded strictly within its own lines & rosettes)."""
     if not ayahs or not lines:
         return [], 0
@@ -311,8 +336,16 @@ def layout_section(ayahs, lines, rosettes, x1, x2, w, h):
         pos = max(12.0, min(total_w, pos))
         ros_positions.append(pos)
 
-    if len(rosettes) == len(ayahs):
-        matches = {i: i for i in range(len(ayahs))}
+    n_a = len(ayahs)
+    m_r = len(rosettes)
+    if m_r == n_a:
+        matches = {i: i for i in range(n_a)}
+    elif m_r == n_a - 1 and m_r > 0 and ros_positions[-1] < total_w - 0.22 * line_w:
+        max_dev = max(abs(ros_positions[i] - exp_ends[i]) for i in range(m_r))
+        if max_dev <= line_w * 1.45:
+            matches = {i: i for i in range(m_r)}
+        else:
+            matches = match_rosettes_dp(exp_ends, ros_positions, line_w)
     else:
         matches = match_rosettes_dp(exp_ends, ros_positions, line_w)
 
@@ -352,6 +385,12 @@ def layout_section(ayahs, lines, rosettes, x1, x2, w, h):
         rem = line_w - (cur_start % line_w)
         if rem < 28.0 and cur_start + rem < total_w:
             cur_start += rem
+        elif idx == 0 and ayah["a"] == 1 and arr is not None and cur_start + rem < total_w:
+            li = min(len(lines) - 1, int(cur_start // line_w))
+            rx_lim = x2 - (cur_start % line_w)
+            ly1, ly2 = lines[li]
+            if not _line_has_text_left_of(arr, ly1, ly2, x1, rx_lim):
+                cur_start += rem
     return out, len(matches)
 
 
@@ -366,7 +405,8 @@ def build_rects_for_page(page_num, ayahs, img_path):
         h, w, _ = arr.shape
         x1, y1, x2, y2 = find_inner_box(arr, page_num)
         ox1, oy1, ox2, oy2 = find_outer_box(arr, page_num, (x1, y1, x2, y2))
-        banners = detect_gold_banners(arr, x1, y1, x2, y2)
+        n_surah_starts = sum(1 for a in ayahs if a["a"] == 1)
+        banners = detect_gold_banners(arr, x1, y1, x2, y2, max_banners=n_surah_starts)
     else:
         arr = None
         w, h = 1000, 1400
@@ -418,7 +458,7 @@ def build_rects_for_page(page_num, ayahs, img_path):
             snapped_total = 0
             for grp, sec_lines in zip(surah_groups, row_sections):
                 sec_ros = detect_ayah_rosettes(arr, x1, y1, x2, y2, sec_lines)
-                sec_out, sec_snapped = layout_section(grp, sec_lines, sec_ros, x1, x2, w, h)
+                sec_out, sec_snapped = layout_section(grp, sec_lines, sec_ros, x1, x2, w, h, arr=arr)
                 out.extend(sec_out)
                 snapped_total += sec_snapped
             return out, box_norm, snapped_total, len(ayahs)
@@ -441,7 +481,7 @@ def build_rects_for_page(page_num, ayahs, img_path):
         lines = all_rows
 
     rosettes = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines) if arr is not None else []
-    out, snapped = layout_section(ayahs, lines, rosettes, x1, x2, w, h)
+    out, snapped = layout_section(ayahs, lines, rosettes, x1, x2, w, h, arr=arr)
     return out, box_norm, snapped, len(ayahs)
 
 
@@ -474,6 +514,33 @@ def main():
         json.dump(boxes, f, separators=(",", ":"))
     pct = 100.0 * total_snapped / max(total_ayahs, 1)
     print(f"Saved {OUT_COORDS} + {OUT_BOXES} | Exact pages: {exact_pages}/604 | Snapped ayahs: {total_snapped}/{total_ayahs} ({pct:.1f}%)")
+
+    # Generate dedicated coordinates & boxes for the 17 calligraphic ("bil-Rasm") pages
+    coords_rasm = {}
+    boxes_rasm = {}
+    if os.path.isdir(PAGES_RASM_DIR):
+        rasm_snapped = 0
+        rasm_total = 0
+        for fname in sorted(os.listdir(PAGES_RASM_DIR)):
+            if not fname.endswith(".webp"):
+                continue
+            stem = fname[:-5]
+            if not stem.isdigit():
+                continue
+            p = int(stem)
+            p_str = str(p)
+            ayahs = qdata.get(p_str, [])
+            img_path = os.path.join(PAGES_RASM_DIR, fname)
+            rects, box_norm, snapped, cnt = build_rects_for_page(p, ayahs, img_path)
+            coords_rasm[p_str] = rects
+            boxes_rasm[p_str] = box_norm
+            rasm_snapped += snapped
+            rasm_total += cnt
+        print(f"Saved {OUT_COORDS_RASM} + {OUT_BOXES_RASM} | Pages: {len(coords_rasm)} | Snapped ayahs: {rasm_snapped}/{rasm_total}")
+    with open(OUT_COORDS_RASM, "w", encoding="utf-8") as f:
+        json.dump(coords_rasm, f, separators=(",", ":"))
+    with open(OUT_BOXES_RASM, "w", encoding="utf-8") as f:
+        json.dump(boxes_rasm, f, separators=(",", ":"))
 
 
 if __name__ == "__main__":

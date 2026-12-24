@@ -52,8 +52,11 @@ class QuranDataService {
 
   final Map<int, List<AyahItem>> _pages = {};
   final Map<int, List<AyahBox>> _coords = {};
+  final Map<int, List<AyahBox>> _coordsRasm = {};
   final Map<int, Rect> _pageBoxes = {};
   final Map<int, Rect> _pageOuterBoxes = {};
+  final Map<int, Rect> _pageBoxesRasm = {};
+  final Map<int, Rect> _pageOuterBoxesRasm = {};
   final List<AyahItem> _allAyahs = [];
   bool _loaded = false;
 
@@ -144,16 +147,69 @@ class QuranDataService {
       });
     } catch (_) {}
 
+    try {
+      final rawCR = await rootBundle.loadString('assets/data/ayah_coords_rasm.json');
+      final Map<String, dynamic> decCR = json.decode(rawCR);
+      decCR.forEach((pKey, list) {
+        final p = int.tryParse(pKey) ?? 1;
+        final boxes = <AyahBox>[];
+        for (final row in (list as List)) {
+          final rects = <Rect>[];
+          for (final r in (row['r'] as List)) {
+            rects.add(Rect.fromLTWH(
+              (r[0] as num).toDouble(),
+              (r[1] as num).toDouble(),
+              (r[2] as num).toDouble(),
+              (r[3] as num).toDouble(),
+            ));
+          }
+          boxes.add(AyahBox(surah: row['s'] as int, ayah: row['a'] as int, rects: rects));
+        }
+        _coordsRasm[p] = boxes;
+      });
+    } catch (_) {}
+
+    try {
+      final rawBR = await rootBundle.loadString('assets/data/page_boxes_rasm.json');
+      final Map<String, dynamic> decBR = json.decode(rawBR);
+      decBR.forEach((pKey, arr) {
+        final p = int.tryParse(pKey) ?? 1;
+        final l = (arr as List);
+        if (l.length >= 4) {
+          _pageBoxesRasm[p] = Rect.fromLTRB(
+            (l[0] as num).toDouble(),
+            (l[1] as num).toDouble(),
+            (l[2] as num).toDouble(),
+            (l[3] as num).toDouble(),
+          );
+        }
+        if (l.length >= 8) {
+          _pageOuterBoxesRasm[p] = Rect.fromLTRB(
+            (l[4] as num).toDouble(),
+            (l[5] as num).toDouble(),
+            (l[6] as num).toDouble(),
+            (l[7] as num).toDouble(),
+          );
+        }
+      });
+    } catch (_) {}
+
     _loaded = true;
   }
 
   List<AyahItem> getPageAyahs(int page) => _pages[page] ?? const [];
-  List<AyahBox> getPageBoxes(int page) => _coords[page] ?? const [];
-  Rect getPageInnerBox(int page) => _pageBoxes[page] ?? const Rect.fromLTRB(0.180, 0.132, 0.830, 0.870);
-  Rect getPageOuterBox(int page) {
-    final o = _pageOuterBoxes[page];
+  List<AyahBox> getPageBoxes(int page, {bool useRasm = false}) =>
+      (useRasm && _coordsRasm.containsKey(page)) ? _coordsRasm[page]! : (_coords[page] ?? const []);
+  Rect getPageInnerBox(int page, {bool useRasm = false}) =>
+      (useRasm && _pageBoxesRasm.containsKey(page))
+          ? _pageBoxesRasm[page]!
+          : (_pageBoxes[page] ?? const Rect.fromLTRB(0.180, 0.132, 0.830, 0.870));
+  Rect getPageOuterBox(int page, {bool useRasm = false}) {
+    final o = (useRasm && _pageOuterBoxesRasm.containsKey(page))
+        ? _pageOuterBoxesRasm[page]
+        : _pageOuterBoxes[page];
     if (o != null) return o;
-    final i = getPageInnerBox(page);
+    final i = getPageInnerBox(page, useRasm: useRasm);
     return Rect.fromLTRB(
       (i.left - 0.050).clamp(0.0, 0.4),
       (i.top - 0.038).clamp(0.0, 0.4),

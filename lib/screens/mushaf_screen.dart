@@ -38,7 +38,8 @@ class _MushafScreenState extends State<MushafScreen> {
   bool _splitTafsirMode = false; // الشاشة المقسومة (المصحف فوق والتفسير تحت)
   String _scrollMode = 'horizontal'; // horizontal, vertical_page, vertical_continuous
   bool _showSideRibbon = true; // الشريطة الحمراء للوجه الأيمن/الأيسر
-  bool _usePlainEdition = true; // التبديل بين مصحف العابد بالرسم (افتراضي) وبدون رسم
+  bool _usePlainEdition = false; // التبديل بين مصحف العابد بدون رسم (افتراضي) وبالرسم
+  Timer? _barsAutoHideTimer;
   final ScrollController _continuousScroll = ScrollController();
   Timer? _autoScrollTimer;
   bool _autoScrolling = false;
@@ -111,11 +112,12 @@ class _MushafScreenState extends State<MushafScreen> {
       _ready = true;
     });
     _pageController.jumpToPage(_currentPage - 1);
+    _scheduleBarsAutoHide();
   }
 
   void _loadPageMeta(int page) {
     _pageAyahs = QuranDataService.instance.getPageAyahs(page);
-    _pageBoxes = QuranDataService.instance.getPageBoxes(page);
+    _pageBoxes = QuranDataService.instance.getPageBoxes(page, useRasm: _usePlainEdition);
   }
 
   @override
@@ -123,11 +125,23 @@ class _MushafScreenState extends State<MushafScreen> {
     _completeSub?.cancel();
     _audio.dispose();
     _scrollAudioDebounce?.cancel();
+    _barsAutoHideTimer?.cancel();
     _autoScrollTimer?.cancel();
     _continuousScroll.dispose();
     _pageController.dispose();
     WakelockPlus.disable();
     super.dispose();
+  }
+
+  void _scheduleBarsAutoHide() {
+    _barsAutoHideTimer?.cancel();
+    if (!_showBars) return;
+    _barsAutoHideTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      if (_showBars && _selectedAyah == null && !_splitTafsirMode) {
+        setState(() => _showBars = false);
+      }
+    });
   }
 
   void _goToPage(int page) {
@@ -1175,25 +1189,27 @@ class _MushafScreenState extends State<MushafScreen> {
                     spacing: 8,
                     children: [
                       _ThemeChip(
+                        label: 'بدون رسم (تلقائي)',
+                        selected: !_usePlainEdition,
+                        onTap: () {
+                          setState(() {
+                            _usePlainEdition = false;
+                            PageImageService.instance.usePlainEdition = false;
+                            _loadPageMeta(_currentPage);
+                          });
+                          _storage.saveUsePlainEdition(false);
+                        },
+                      ),
+                      _ThemeChip(
                         label: 'مصحف العابد بالرسم',
                         selected: _usePlainEdition,
                         onTap: () {
                           setState(() {
                             _usePlainEdition = true;
                             PageImageService.instance.usePlainEdition = true;
+                            _loadPageMeta(_currentPage);
                           });
                           _storage.saveUsePlainEdition(true);
-                        },
-                      ),
-                      _ThemeChip(
-                        label: 'بدون رسم',
-                        selected: !_usePlainEdition,
-                        onTap: () {
-                          setState(() {
-                            _usePlainEdition = false;
-                            PageImageService.instance.usePlainEdition = false;
-                          });
-                          _storage.saveUsePlainEdition(false);
                         },
                       ),
                     ],
@@ -1453,7 +1469,7 @@ class _MushafScreenState extends State<MushafScreen> {
   }
 
   Widget _buildPageCard(int pageNum, ColorFilter? filter, AyahItem? playingAyah, {required bool continuous}) {
-    final boxes = pageNum == _currentPage ? _pageBoxes : QuranDataService.instance.getPageBoxes(pageNum);
+    final boxes = pageNum == _currentPage ? _pageBoxes : QuranDataService.instance.getPageBoxes(pageNum, useRasm: _usePlainEdition);
 
     Widget img = PageImageService.instance.buildPageImage(pageNum);
     if (filter != null) img = ColorFiltered(colorFilter: filter, child: img);
@@ -1465,14 +1481,6 @@ class _MushafScreenState extends State<MushafScreen> {
           final sz = Size(constraints.maxWidth, constraints.maxHeight);
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onDoubleTap: () {
-              final nextFull = !_hideBorder;
-              setState(() {
-                _hideBorder = nextFull;
-                if (nextFull) _showBars = false;
-              });
-              _storage.saveHideBorder(nextFull);
-            },
             onTapUp: (details) {
               if (_hifzMaskMode) {
                 final hit = _hitTestAyah(details.localPosition, sz, boxes);
@@ -1488,20 +1496,6 @@ class _MushafScreenState extends State<MushafScreen> {
                   return;
                 }
               }
-              // إذا كان القارئ يقرأ وضغط المستخدم على آية أخرى -> ينتقل تلقائياً لتلاوتها
-              if (_isPlaying) {
-                final hit = _hitTestAyah(details.localPosition, sz, boxes);
-                if (hit != null) {
-                  final isSamePlaying = playingAyah != null &&
-                      playingAyah.surah == hit.surah &&
-                      playingAyah.ayah == hit.ayah;
-                  if (!isSamePlaying) {
-                    HapticFeedback.selectionClick();
-                    _jumpAudioToHit(pageNum, hit);
-                    return;
-                  }
-                }
-              }
               setState(() {
                 if (_selectedAyah != null) {
                   _selectedAyah = null;
@@ -1509,6 +1503,11 @@ class _MushafScreenState extends State<MushafScreen> {
                   _showBars = !_showBars;
                 }
               });
+              if (_showBars) {
+                _scheduleBarsAutoHide();
+              } else {
+                _barsAutoHideTimer?.cancel();
+              }
             },
             onLongPressStart: (details) {
               final hit = _hitTestAyah(details.localPosition, sz, boxes);
@@ -1567,8 +1566,8 @@ class _MushafScreenState extends State<MushafScreen> {
     }
 
     final bool isOpening = pageNum == 1 || pageNum == 2;
-    final Rect innerBox = QuranDataService.instance.getPageInnerBox(pageNum);
-    final Rect outerBox = QuranDataService.instance.getPageOuterBox(pageNum);
+    final Rect innerBox = QuranDataService.instance.getPageInnerBox(pageNum, useRasm: _usePlainEdition);
+    final Rect outerBox = QuranDataService.instance.getPageOuterBox(pageNum, useRasm: _usePlainEdition);
 
     // 1. وضع التمرير العمودي المتواصل (متزن تماماً دون أي أطراف إطار مقصوصة أو مائلة)
     if (continuous) {
@@ -1690,7 +1689,12 @@ class _MushafScreenState extends State<MushafScreen> {
         body: !_ready
             ? const Center(child: CircularProgressIndicator(color: Color(0xFF0B3B2E)))
             : SafeArea(
-          child: Stack(
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (_) {
+              if (_showBars) _scheduleBarsAutoHide();
+            },
+            child: Stack(
             children: [
               Positioned.fill(
                 child: _scrollMode == 'vertical_continuous'
@@ -1851,7 +1855,7 @@ class _MushafScreenState extends State<MushafScreen> {
                               ),
                             ),
                             GestureDetector(
-                              onTap: () => setState(() => _selectedAyah = null),
+                              onTap: () { setState(() => _selectedAyah = null); _scheduleBarsAutoHide(); },
                               child: const Icon(Icons.close, color: Colors.white70, size: 18),
                             ),
                           ],
@@ -2021,6 +2025,7 @@ class _MushafScreenState extends State<MushafScreen> {
                   ),
                 ),
             ],
+          ),
           ),
         ),
       ),
