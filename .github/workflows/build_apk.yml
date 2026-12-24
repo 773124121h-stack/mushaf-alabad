@@ -4,6 +4,11 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      build_full:
+        description: 'بناء النسخة الكاملة المدمجة (125MB) بجانب النسخة الخفيفة (22MB)'
+        required: false
+        default: 'false'
 
 jobs:
   build:
@@ -17,7 +22,7 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Fetch Quran/Tafsir & generate Mushaf Al-Abad Ayah coordinates
+      - name: Fetch Quran/Tafsir & generate pixel-accurate Ayah coordinates
         run: |
           pip install -q pillow numpy
           python3 scripts/fetch_quran_data.py
@@ -35,7 +40,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Generate Android scaffolding
+      - name: Generate Android scaffolding & permissions
         run: |
           if [ ! -d "android" ]; then
             flutter create --platforms=android --org com.alabad --project-name mushaf_alabad /tmp/scaffold
@@ -46,25 +51,49 @@ jobs:
           path = "android/app/src/main/AndroidManifest.xml"
           with open(path, "r", encoding="utf-8") as f:
               txt = f.read()
-          if "android.permission.INTERNET" not in txt:
-              txt = txt.replace("<application", '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
+          perms = [
+              '<uses-permission android:name="android.permission.INTERNET"/>',
+              '<uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>',
+              '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>',
+          ]
+          for p in perms:
+              if p not in txt:
+                  txt = txt.replace("<application", p + "\n    <application", 1)
           txt = re.sub(r'android:label="[^"]*"', 'android:label="مصحف العابد"', txt, count=1)
           with open(path, "w", encoding="utf-8") as f:
               f.write(txt)
           PY
           python3 scripts/setup_android_icons.py
 
-      - name: Get Flutter packages
-        run: flutter pub get
-
-      - name: Build Release APK (arm64-v8a)
+      - name: Build LITE Fast-Test APK (~22MB - reads local phone pages!)
         run: |
+          cp pubspec.yaml pubspec.full.yaml
+          sed -i '/assets\/pages\//d' pubspec.yaml
+          flutter pub get
           flutter build apk --release --split-per-abi
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk Mushaf-AlAbad-v3_2-arm64.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk Mushaf-AlAbad-v3_3-LITE-arm64.apk
+          ls -lh Mushaf-AlAbad-v3_3-LITE-arm64.apk
 
-      - name: Upload APK Artifact
+      - name: Upload LITE APK Artifact (~22MB)
         uses: actions/upload-artifact@v4
         with:
-          name: Mushaf-AlAbad-V3_2-APK
-          path: Mushaf-AlAbad-v3_2-arm64.apk
+          name: Mushaf-AlAbad-V3_3-LITE-22MB
+          path: Mushaf-AlAbad-v3_3-LITE-arm64.apk
+          retention-days: 30
+
+      - name: Build FULL Offline APK (125MB - when requested)
+        if: github.event.inputs.build_full == 'true'
+        run: |
+          cp pubspec.full.yaml pubspec.yaml
+          flutter pub get
+          flutter build apk --release --split-per-abi
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk Mushaf-AlAbad-v3_3-FULL-arm64.apk
+          ls -lh Mushaf-AlAbad-v3_3-FULL-arm64.apk
+
+      - name: Upload FULL Offline APK Artifact
+        if: github.event.inputs.build_full == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mushaf-AlAbad-V3_3-FULL-OFFLINE
+          path: Mushaf-AlAbad-v3_3-FULL-arm64.apk
           retention-days: 30

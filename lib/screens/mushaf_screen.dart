@@ -9,6 +9,7 @@ import '../data/madinah_index.dart';
 import '../services/audio_service.dart';
 import '../services/quran_data_service.dart';
 import '../services/storage_service.dart';
+import '../services/page_image_service.dart';
 import 'khatm_dua_screen.dart';
 import 'virtues_screen.dart';
 import 'audio_download_screen.dart';
@@ -64,6 +65,7 @@ class _MushafScreenState extends State<MushafScreen> {
   }
 
   Future<void> _initAll() async {
+    await PageImageService.instance.init();
     await QuranDataService.instance.init();
     final last = await _storage.getLastPage();
     final theme = await _storage.getReadingTheme();
@@ -105,7 +107,7 @@ class _MushafScreenState extends State<MushafScreen> {
   void _goToPage(int page) {
     final target = page.clamp(1, 604);
     if (_scrollMode == 'vertical_continuous') {
-      final pageHeight = MediaQuery.of(context).size.width * 1.4;
+      final pageHeight = MediaQuery.of(context).size.width * 1.4 * 0.91;
       if (_continuousScroll.hasClients) {
         _continuousScroll.jumpTo((target - 1) * pageHeight);
       }
@@ -166,11 +168,13 @@ class _MushafScreenState extends State<MushafScreen> {
 
   Future<void> _shareCurrentPage() async {
     try {
-      final assetPath = 'assets/pages/${_currentPage.toString().padLeft(3, '0')}.webp';
-      final bytes = await rootBundle.load(assetPath);
-      final dir = await getTemporaryDirectory();
-      final outFile = File('${dir.path}/mushaf_alabad_p$_currentPage.webp');
-      await outFile.writeAsBytes(bytes.buffer.asUint8List());
+      final outFile = await PageImageService.instance.getShareablePageFile(_currentPage);
+      if (outFile == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر تجهيز صورة الصفحة للمشاركة')));
+        }
+        return;
+      }
       final surah = surahForPage(_currentPage);
       await Share.shareXFiles(
         [XFile(outFile.path)],
@@ -1021,18 +1025,24 @@ class _MushafScreenState extends State<MushafScreen> {
     );
   }
 
-  Widget _buildPageCard(int pageNum, ColorFilter? filter, AyahItem? playingAyah, {required bool continuous}) {
-    final assetPath = 'assets/pages/${pageNum.toString().padLeft(3, '0')}.webp';
-    final boxes = pageNum == _currentPage ? _pageBoxes : QuranDataService.instance.getPageBoxes(pageNum);
-    final isRightPage = pageNum.isOdd; // الصفحات الفردية = الوجه الأيمن -> الشريطة أعلى اليسار
+  void _jumpAudioToHit(int pageNum, AyahBox hit) {
+    if (pageNum != _currentPage) {
+      setState(() {
+        _currentPage = pageNum;
+        _loadPageMeta(pageNum);
+      });
+      _storage.saveLastPage(pageNum);
+    }
+    final idx = _pageAyahs.indexWhere((a) => a.surah == hit.surah && a.ayah == hit.ayah);
+    if (idx >= 0) {
+      _playFromAyahIndex(idx);
+    }
+  }
 
-    Widget img = Image.asset(
-      assetPath,
-      fit: BoxFit.fill,
-      errorBuilder: (_, __, ___) => Center(
-        child: Text('صفحة $pageNum', style: const TextStyle(color: Colors.grey)),
-      ),
-    );
+  Widget _buildPageCard(int pageNum, ColorFilter? filter, AyahItem? playingAyah, {required bool continuous}) {
+    final boxes = pageNum == _currentPage ? _pageBoxes : QuranDataService.instance.getPageBoxes(pageNum);
+
+    Widget img = PageImageService.instance.buildPageImage(pageNum);
     if (filter != null) img = ColorFiltered(colorFilter: filter, child: img);
 
     Widget pageStack = AspectRatio(
@@ -1042,6 +1052,14 @@ class _MushafScreenState extends State<MushafScreen> {
           final sz = Size(constraints.maxWidth, constraints.maxHeight);
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
+            onDoubleTap: () {
+              final nextFull = !_hideBorder;
+              setState(() {
+                _hideBorder = nextFull;
+                if (nextFull) _showBars = false;
+              });
+              _storage.saveHideBorder(nextFull);
+            },
             onTapUp: (details) {
               if (_hifzMaskMode) {
                 final hit = _hitTestAyah(details.localPosition, sz, boxes);
@@ -1055,6 +1073,20 @@ class _MushafScreenState extends State<MushafScreen> {
                     }
                   });
                   return;
+                }
+              }
+              // إذا كان القارئ يقرأ وضغط المستخدم على آية أخرى -> ينتقل تلقائياً لتلاوتها
+              if (_isPlaying) {
+                final hit = _hitTestAyah(details.localPosition, sz, boxes);
+                if (hit != null) {
+                  final isSamePlaying = playingAyah != null &&
+                      playingAyah.surah == hit.surah &&
+                      playingAyah.ayah == hit.ayah;
+                  if (!isSamePlaying) {
+                    HapticFeedback.selectionClick();
+                    _jumpAudioToHit(pageNum, hit);
+                    return;
+                  }
                 }
               }
               setState(() {
@@ -1075,6 +1107,9 @@ class _MushafScreenState extends State<MushafScreen> {
                     _selectedAyah = found;
                     _showBars = true;
                   });
+                  if (_isPlaying) {
+                    _jumpAudioToHit(pageNum, hit);
+                  }
                 }
               }
             },
@@ -1092,13 +1127,6 @@ class _MushafScreenState extends State<MushafScreen> {
                     isNight: _readingTheme == 'night',
                   ),
                 ),
-                if (_showSideRibbon)
-                  Positioned(
-                    top: 0,
-                    left: isRightPage ? 0 : null,
-                    right: isRightPage ? null : 0,
-                    child: const _PageSideRibbon(),
-                  ),
               ],
             ),
           );
@@ -1106,14 +1134,37 @@ class _MushafScreenState extends State<MushafScreen> {
       ),
     );
 
-    if (_hideBorder) {
-      pageStack = ClipRect(child: Transform.scale(scale: 1.28, child: pageStack));
+    if (continuous) {
+      // قصّ الهامش الزخرفي العلوي والسفلي تماماً لتلتحم السطور كأنها ورقة واحدة متصلة بلا فواصل
+      Widget seamless = ClipRect(
+        child: Align(
+          alignment: Alignment.center,
+          heightFactor: 0.91,
+          child: pageStack,
+        ),
+      );
+      if (_hideBorder) {
+        seamless = ClipRect(child: Transform.scale(scale: 1.16, child: seamless));
+      }
+      return seamless;
     }
 
-    if (continuous) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 4),
-        child: pageStack,
+    if (_hideBorder) {
+      // وضع ملء الشاشة بالآيات (تكبير دقيق يخفي النقش الجانبي دون قص أي حرف)
+      return InteractiveViewer(
+        minScale: 1.0,
+        maxScale: 3.0,
+        child: SizedBox.expand(
+          child: ClipRect(
+            child: FittedBox(
+              fit: BoxFit.cover,
+              child: SizedBox(
+                width: MediaQuery.of(context).size.width * 1.15,
+                child: pageStack,
+              ),
+            ),
+          ),
+        ),
       );
     }
 
@@ -1149,7 +1200,7 @@ class _MushafScreenState extends State<MushafScreen> {
                         ? NotificationListener<ScrollNotification>(
                             onNotification: (n) {
                               if (n is ScrollUpdateNotification && _continuousScroll.hasClients) {
-                                final pageH = MediaQuery.of(context).size.width * 1.4;
+                                final pageH = MediaQuery.of(context).size.width * 1.4 * 0.91;
                                 if (pageH > 0) {
                                   final est = ((_continuousScroll.offset + pageH * 0.4) / pageH).floor() + 1;
                                   if (est >= 1 && est <= 604 && est != _currentPage) {
@@ -1429,6 +1480,17 @@ class _MushafScreenState extends State<MushafScreen> {
                   ),
                 ),
 
+              // شريطة الوجه الأيمن (أعلى اليسار) والوجه الأيسر (أعلى اليمين) - ظاهرة دائماً في الوضع العادي وملء الشاشة
+              if (_showSideRibbon)
+                Positioned(
+                  top: _showBars ? 58 : 0,
+                  left: _currentPage.isOdd ? 0 : null,
+                  right: _currentPage.isOdd ? null : 0,
+                  child: IgnorePointer(
+                    child: const _PageSideRibbon(),
+                  ),
+                ),
+
               // Smooth in-app brightness dimmer overlay (pass-through touches)
               if (_brightness < 0.99)
                 Positioned.fill(
@@ -1641,7 +1703,7 @@ class _PageSideRibbon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return CustomPaint(
-      size: const Size(14, 44),
+      size: const Size(15, 52),
       painter: _RibbonPainter(),
     );
   }
