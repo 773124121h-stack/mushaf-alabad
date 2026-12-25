@@ -575,16 +575,40 @@ class QuranDataService {
 
   Future<bool> isFullTafsirDownloaded(String editionId) async {
     if (editionId == 'ar.muyassar') return true;
-    if (kIsWeb) return _memFullTafsir.containsKey(editionId);
+    if (kIsWeb) return (_memFullTafsir[editionId]?.isNotEmpty ?? false);
     final f = await _fullTafsirFile(editionId);
-    return f.exists();
+    if (!await f.exists()) return false;
+    try {
+      return (await f.length()) > 10;
+    } catch (_) {
+      return false;
+    }
   }
 
   Map<String, String> _parseMosahafSurahJson(dynamic decoded, int surahNum) {
     final out = <String, String>{};
+    void extractEntry(dynamic rawKey, dynamic v) {
+      final aNum = int.tryParse(rawKey.toString().trim());
+      if (aNum == null || v == null) return;
+      String rawTxt = '';
+      if (v is String) {
+        rawTxt = v;
+      } else if (v is Map) {
+        rawTxt = (v['text'] ?? v['tafsir'] ?? v['content'] ?? v['value'] ?? '').toString();
+      } else {
+        rawTxt = v.toString();
+      }
+      final cleaned = _stripHtml(rawTxt);
+      if (cleaned.isNotEmpty) {
+        out['$surahNum:$aNum'] = cleaned;
+      }
+    }
+
     if (decoded is Map) {
       final list = decoded['ayahs'] ?? decoded['verses'] ?? decoded['data'];
-      if (list is List) {
+      if (list is Map) {
+        list.forEach((k, v) => extractEntry(k, v));
+      } else if (list is List) {
         for (final item in list) {
           if (item is Map) {
             final aNum = item['ayah'] ?? item['aya'] ?? item['numberInSurah'] ?? item['verse'] ?? item['id'];
@@ -595,12 +619,7 @@ class QuranDataService {
           }
         }
       } else {
-        decoded.forEach((k, v) {
-          final aNum = int.tryParse(k.toString());
-          if (aNum != null && v != null) {
-            out['$surahNum:$aNum'] = _stripHtml(v.toString());
-          }
-        });
+        decoded.forEach((k, v) => extractEntry(k, v));
       }
     } else if (decoded is List) {
       for (int i = 0; i < decoded.length; i++) {
@@ -612,7 +631,8 @@ class QuranDataService {
             out['$surahNum:$aNum'] = _stripHtml(txt.toString());
           }
         } else if (item != null) {
-          out['$surahNum:${i + 1}'] = _stripHtml(item.toString());
+          final cleaned = _stripHtml(item.toString());
+          if (cleaned.isNotEmpty) out['$surahNum:${i + 1}'] = cleaned;
         }
       }
     }
@@ -622,7 +642,7 @@ class QuranDataService {
   String _stripHtml(String raw) =>
       raw.replaceAll(RegExp(r'<[^>]*>'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
 
-  Future<Map<String, String>> _fetchMosahafSurah(String folder, String lang, String slug, int surahNum) async {
+  Future<(Map<String, String>, bool)> _fetchMosahafSurah(String folder, String lang, String slug, int surahNum) async {
     final padded = surahNum.toString().padLeft(3, '0');
     final candidates = [
       '$folder/$lang/$slug/$padded.json',
@@ -634,11 +654,12 @@ class QuranDataService {
       final resp = await _getWithFallback(path, timeoutSec: 18);
       if (resp != null) {
         try {
-          return _parseMosahafSurahJson(json.decode(resp.body), surahNum);
+          final parsed = _parseMosahafSurahJson(json.decode(resp.body), surahNum);
+          return (parsed, true);
         } catch (_) {}
       }
     }
-    return {};
+    return (<String, String>{}, false);
   }
 
   Future<void> downloadFullTafsir(
@@ -654,11 +675,21 @@ class QuranDataService {
       final lang = parts[2];
       final slug = parts.sublist(3).join(':');
       final fullMap = <String, String>{};
-      for (int s = 1; s <= 114; s++) {
+      int done = 0;
+      const batchSize = 6;
+      for (int start = 1; start <= 114; start += batchSize) {
         if (isCancelled != null && isCancelled()) return;
-        final sm = await _fetchMosahafSurah(folder, lang, slug, s);
-        fullMap.addAll(sm);
-        onProgress?.call(s, 114);
+        final end = (start + batchSize - 1).clamp(1, 114);
+        final futures = <Future<(Map<String, String>, bool)>>[];
+        for (int s = start; s <= end; s++) {
+          futures.add(_fetchMosahafSurah(folder, lang, slug, s));
+        }
+        final results = await Future.wait(futures);
+        for (final r in results) {
+          fullMap.addAll(r.$1);
+        }
+        done = end;
+        onProgress?.call(done, 114);
       }
       if (fullMap.isEmpty) throw Exception('تعذر تنزيل الكتاب، تحقق من اتصال الإنترنت');
       if (!kIsWeb) {
@@ -709,10 +740,16 @@ class QuranDataService {
     if (!kIsWeb) {
       final fullFile = await _fullTafsirFile(editionId);
       if (await fullFile.exists()) {
-        final decoded = json.decode(await fullFile.readAsString()) as Map<String, dynamic>;
-        final m = decoded.map((k, v) => MapEntry(k, v.toString()));
-        _memFullTafsir[editionId] = m;
-        return m;
+        try {
+          final decoded = json.decode(await fullFile.readAsString()) as Map<String, dynamic>;
+          final m = decoded.map((k, v) => MapEntry(k, v.toString()));
+          if (m.isNotEmpty) {
+            _memFullTafsir[editionId] = m;
+            return m;
+          }
+          // Remove stale/empty cache file so fresh data can be loaded
+          await fullFile.delete();
+        } catch (_) {}
       }
     }
     // Page-level online fallback + cache
@@ -723,8 +760,11 @@ class QuranDataService {
       if (!await cacheDir.exists()) await cacheDir.create(recursive: true);
       file = File('${cacheDir.path}/page_$page.json');
       if (await file.exists()) {
-        final decoded = json.decode(await file.readAsString()) as Map<String, dynamic>;
-        return decoded.map((k, v) => MapEntry(k, v.toString()));
+        try {
+          final decoded = json.decode(await file.readAsString()) as Map<String, dynamic>;
+          final m = decoded.map((k, v) => MapEntry(k, v.toString()));
+          if (m.isNotEmpty) return m;
+        } catch (_) {}
       }
     }
     if (editionId.startsWith('mh:')) {
@@ -735,12 +775,14 @@ class QuranDataService {
       final slug = parts.sublist(3).join(':');
       final surahNums = getPageAyahs(page).map((a) => a.surah).toSet();
       final map = <String, String>{};
+      bool anyFetched = false;
       for (final sNum in surahNums) {
-        final sm = await _fetchMosahafSurah(folder, lang, slug, sNum);
-        map.addAll(sm);
+        final res = await _fetchMosahafSurah(folder, lang, slug, sNum);
+        if (res.$2) anyFetched = true;
+        map.addAll(res.$1);
       }
-      if (map.isEmpty) throw Exception('تحقق من الإنترنت أو نزّل الكتاب مسبقاً');
-      if (file != null) await file.writeAsString(json.encode(map));
+      if (!anyFetched && map.isEmpty) throw Exception('تحقق من الإنترنت أو نزّل الكتاب مسبقاً');
+      if (file != null && map.isNotEmpty) await file.writeAsString(json.encode(map));
       return map;
     }
 

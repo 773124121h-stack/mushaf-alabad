@@ -20,32 +20,21 @@ def find_inner_box(arr, page_num):
     r, g, b = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
     gray = (r + g + b) / 3.0
     gold = (r > 95) & (g > 90) & (((r + g) // 2 - b) > 26)
-    dark = (gray < 180) & (~gold)
+    dark = (gray < 175) & (~gold)
 
     if page_num in (1, 2):
+        # Use outer border bands with high threshold (>0.68) so dense calligraphy
+        # on lines 5-6 of Al-Fatiha / Al-Baqarah never triggers y2 early!
         mid_col = dark[int(h * 0.36):int(h * 0.62), :].mean(axis=0)
-        mid_row = dark[:, int(w * 0.34):int(w * 0.66)].mean(axis=1)
-        cx, cy = w // 2, int(h * 0.50)
-        x1 = int(w * 0.25)
-        for x in range(cx, int(w * 0.14), -1):
-            if mid_col[x] > 0.55:
-                x1 = x + 4
-                break
-        x2 = int(w * 0.75)
-        for x in range(cx, int(w * 0.86)):
-            if mid_col[x] > 0.55:
-                x2 = x - 4
-                break
-        y1 = int(h * 0.31)
-        for y in range(cy, int(h * 0.22), -1):
-            if mid_row[y] > 0.55:
-                y1 = y + 4
-                break
-        y2 = int(h * 0.68)
-        for y in range(cy, int(h * 0.80)):
-            if mid_row[y] > 0.55:
-                y2 = y - 4
-                break
+        mid_row = dark[:, int(w * 0.30):int(w * 0.70)].mean(axis=1)
+        l_band = np.where(mid_col[int(w * 0.15):int(w * 0.28)] > 0.68)[0]
+        r_band = np.where(mid_col[int(w * 0.69):int(w * 0.85)] > 0.68)[0]
+        t_band = np.where(mid_row[int(h * 0.22):int(h * 0.33)] > 0.68)[0]
+        b_band = np.where(mid_row[int(h * 0.62):int(h * 0.78)] > 0.68)[0]
+        x1 = (int(w * 0.15) + int(l_band[-1]) + 4) if len(l_band) else int(w * 0.248)
+        x2 = (int(w * 0.69) + int(r_band[0]) - 4) if len(r_band) else int(w * 0.716)
+        y1 = (int(h * 0.22) + int(t_band[-1]) + 3) if len(t_band) else int(h * 0.307)
+        y2 = (int(h * 0.62) + int(b_band[0]) - 3) if len(b_band) else int(h * 0.648)
         return x1, y1, x2, y2
 
     mid_col = dark[int(h * 0.22):int(h * 0.78), :].mean(axis=0)
@@ -53,18 +42,18 @@ def find_inner_box(arr, page_num):
 
     l_band = np.where(mid_col[int(w * 0.08):int(w * 0.23)] > 0.55)[0]
     r_band = np.where(mid_col[int(w * 0.77):int(w * 0.92)] > 0.55)[0]
-    # Top ornamental frame ends strictly before 0.142*h (~199px); never clip top Surah banner!
-    t_band = np.where(mid_row[int(h * 0.07):int(h * 0.142)] > 0.55)[0]
-    b_band = np.where(mid_row[int(h * 0.855):int(h * 0.93)] > 0.55)[0]
+    # Top & bottom frame lines are solid (>0.68); avoids matching dense line-15 calligraphy (e.g. Page 597)
+    t_band = np.where(mid_row[int(h * 0.07):int(h * 0.145)] > 0.68)[0]
+    b_band = np.where(mid_row[int(h * 0.855):int(h * 0.93)] > 0.68)[0]
 
     # Tight inner edge of the ornamental frame (keeps 100% of edge calligraphy & top Surah banners unclipped!)
     x1 = (int(w * 0.08) + int(l_band[-1]) + 2) if len(l_band) else int(w * 0.180)
     x2 = (int(w * 0.77) + int(r_band[0]) - 2) if len(r_band) else int(w * 0.830)
     y1 = (int(h * 0.07) + int(t_band[-1]) + 2) if len(t_band) else int(h * 0.132)
-    y2 = (int(h * 0.855) + int(b_band[0]) - 2) if len(b_band) else int(h * 0.870)
+    y2 = (int(h * 0.855) + int(b_band[0]) - 2) if len(b_band) else int(h * 0.872)
 
     if x2 - x1 < w * 0.50 or y2 - y1 < h * 0.55:
-        return int(w * 0.180), int(h * 0.132), int(w * 0.830), int(h * 0.870)
+        return int(w * 0.180), int(h * 0.132), int(w * 0.830), int(h * 0.872)
     return x1, y1, x2, y2
 
 
@@ -578,6 +567,9 @@ def build_rects_for_page(page_num, ayahs, img_path, is_rasm=False):
         lines = all_rows
 
     rosettes = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines) if arr is not None else []
+    if page_num in (1, 2) and rosettes:
+        # Filter out the bottom-right red decorative corner flower inside the opening frame
+        rosettes = [r for r in rosettes if not (r[0] == len(lines) - 1 and r[1] > x2 - (x2 - x1) * 0.15)]
     out, snapped = layout_section(ayahs, lines, rosettes, x1, x2, w, h, arr=arr)
     return out, box_norm, snapped, len(ayahs)
 

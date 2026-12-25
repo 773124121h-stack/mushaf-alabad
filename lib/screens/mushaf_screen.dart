@@ -848,7 +848,9 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                                       );
                                     }
                                     final bodyText = snap.data?['${activeAyah.surah}:${activeAyah.ayah}'] ??
-                                        (category == 'tafsir' ? activeAyah.muyassar : 'لا يوجد نص مسجّل لهذه الآية في هذا الكتاب.');
+                                        (category == 'tafsir'
+                                            ? activeAyah.muyassar
+                                            : 'لا يوجد تعليق لهذه الآية تحديداً في هذا الكتاب (بعض كتب المعاني والإعراب تقتصر على الآيات التي فيها غريب أو إعراب بارز) — يمكنك اختيار آية أخرى من الشريط أعلاه أو اختيار كتاب آخر من المكتبة.');
                                     return SingleChildScrollView(
                                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                                       child: Column(
@@ -3431,6 +3433,55 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       const double pad = 64;
       final surahName = surahNameByNumber(a.surah);
 
+      // قصّ الآية الحقيقية بخط العابد مباشرة من صفحة المصحف المخطوط
+      ui.Image? pageImg;
+      Rect? srcCropRect;
+      try {
+        final pageFile = await PageImageService.instance.getShareablePageFile(a.page);
+        if (pageFile != null && await pageFile.exists()) {
+          final bytes = await pageFile.readAsBytes();
+          final codec = await ui.instantiateImageCodec(bytes);
+          final frame = await codec.getNextFrame();
+          pageImg = frame.image;
+
+          final pageBoxes = QuranDataService.instance.getPageBoxes(a.page, useRasm: _usePlainEdition);
+          final innerBox = QuranDataService.instance.getPageInnerBox(a.page, useRasm: _usePlainEdition);
+          AyahBox? targetBox;
+          for (final b in pageBoxes) {
+            if (b.surah == a.surah && b.ayah == a.ayah && b.rects.isNotEmpty) {
+              targetBox = b;
+              break;
+            }
+          }
+          if (targetBox != null) {
+            double minL = 1.0, minT = 1.0, maxR = 0.0, maxB = 0.0;
+            for (final nr in targetBox.rects) {
+              if (nr.left < minL) minL = nr.left;
+              if (nr.top < minT) minT = nr.top;
+              if (nr.right > maxR) maxR = nr.right;
+              if (nr.bottom > maxB) maxB = nr.bottom;
+            }
+            if (targetBox.rects.length > 1) {
+              minL = innerBox.left;
+              maxR = innerBox.right;
+            } else {
+              minL = (minL - 0.018).clamp(innerBox.left, innerBox.right);
+              maxR = (maxR + 0.018).clamp(innerBox.left, innerBox.right);
+            }
+            minT = (minT - 0.008).clamp(0.0, 1.0);
+            maxB = (maxB + 0.008).clamp(0.0, 1.0);
+            final imgW = pageImg.width.toDouble();
+            final imgH = pageImg.height.toDouble();
+            if (maxR > minL + 0.04 && maxB > minT + 0.015) {
+              srcCropRect = Rect.fromLTRB(minL * imgW, minT * imgH, maxR * imgW, maxB * imgH);
+            }
+          }
+        }
+      } catch (_) {
+        pageImg = null;
+        srcCropRect = null;
+      }
+
       final headerTp = TextPainter(
         text: TextSpan(
           text: 'سورة $surahName  •  الآية ${a.ayah}',
@@ -3440,14 +3491,33 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
         textAlign: TextAlign.center,
       )..layout(maxWidth: w - pad * 2);
 
-      final ayahTp = TextPainter(
-        text: TextSpan(
-          text: '﴿ ${a.text} ﴾',
-          style: const TextStyle(color: Colors.white, fontSize: 44, height: 1.75, fontWeight: FontWeight.w600),
-        ),
-        textDirection: TextDirection.rtl,
-        textAlign: TextAlign.center,
-      )..layout(maxWidth: w - pad * 2 - 20);
+      // ارتفاع صندوق الآية (صورة بخط العابد أو نص احتياطي عند تعذر قراءة الصورة)
+      double calligraphyBoxW = w - pad * 2;
+      double calligraphyImgW = 0;
+      double calligraphyImgH = 0;
+      double calligraphyBoxH = 0;
+      TextPainter? fallbackAyahTp;
+
+      if (pageImg != null && srcCropRect != null) {
+        final maxImgW = calligraphyBoxW - 36;
+        final aspect = srcCropRect.width / srcCropRect.height;
+        calligraphyImgW = maxImgW;
+        calligraphyImgH = (maxImgW / aspect).clamp(96.0, 620.0);
+        if (calligraphyImgH == 620.0) {
+          calligraphyImgW = (620.0 * aspect).clamp(240.0, maxImgW);
+        }
+        calligraphyBoxH = calligraphyImgH + 36;
+      } else {
+        fallbackAyahTp = TextPainter(
+          text: TextSpan(
+            text: '﴿ ${a.text} ﴾',
+            style: const TextStyle(color: Colors.white, fontSize: 44, height: 1.75, fontWeight: FontWeight.w600),
+          ),
+          textDirection: TextDirection.rtl,
+          textAlign: TextAlign.center,
+        )..layout(maxWidth: w - pad * 2 - 20);
+        calligraphyBoxH = fallbackAyahTp.height;
+      }
 
       TextPainter? tafsirTp;
       if (tafsir != null && tafsir.trim().isNotEmpty) {
@@ -3470,10 +3540,10 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
         textAlign: TextAlign.center,
       )..layout(maxWidth: w - pad * 2);
 
-      double h = 110 + headerTp.height + 44 + ayahTp.height + 56;
+      double h = 110 + headerTp.height + 44 + calligraphyBoxH + 56;
       if (tafsirTp != null) h += tafsirTp.height + 84;
       h += footerTp.height + 70;
-      if (h < 560) h = 560;
+      if (h < 580) h = 580;
 
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, w, h));
@@ -3517,8 +3587,41 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       );
       y += 28;
 
-      ayahTp.paint(canvas, Offset((w - ayahTp.width) / 2, y));
-      y += ayahTp.height + 36;
+      if (pageImg != null && srcCropRect != null) {
+        // إطار ورقي كريمي أنيق مذهب يحتضن الآية الحقيقية بخط العابد
+        final frameRect = RRect.fromRectAndRadius(
+          Rect.fromLTWH(pad, y, calligraphyBoxW, calligraphyBoxH),
+          const Radius.circular(18),
+        );
+        canvas.drawRRect(frameRect, Paint()..color = const Color(0xFFFBF8F0));
+        canvas.drawRRect(
+          frameRect,
+          Paint()
+            ..color = const Color(0xFFD4AF37)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.5,
+        );
+        final dstRect = Rect.fromLTWH(
+          (w - calligraphyImgW) / 2,
+          y + (calligraphyBoxH - calligraphyImgH) / 2,
+          calligraphyImgW,
+          calligraphyImgH,
+        );
+        canvas.save();
+        canvas.clipRRect(RRect.fromRectAndRadius(dstRect, const Radius.circular(10)));
+        canvas.drawImageRect(
+          pageImg,
+          srcCropRect,
+          dstRect,
+          Paint()..filterQuality = FilterQuality.high,
+        );
+        canvas.restore();
+        pageImg.dispose();
+        y += calligraphyBoxH + 34;
+      } else if (fallbackAyahTp != null) {
+        fallbackAyahTp.paint(canvas, Offset((w - fallbackAyahTp.width) / 2, y));
+        y += fallbackAyahTp.height + 36;
+      }
 
       if (tafsirTp != null) {
         final boxH = tafsirTp.height + 40;
@@ -3834,7 +3937,9 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                     child: Row(
                       children: [
                         IconButton(
-                          icon: const Icon(Icons.menu, color: Color(0xFFE5C158)),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                          icon: const Icon(Icons.menu, color: Color(0xFFE5C158), size: 22),
                           tooltip: 'القائمة الرئيسية',
                           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
                         ),
@@ -3843,57 +3948,74 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                             onTap: () => _openSurahInfoSheet(surah),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
                               children: [
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Flexible(
                                       child: Text('سورة ${surah.name}',
+                                          maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
+                                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14.5)),
                                     ),
-                                    const SizedBox(width: 4),
-                                    const Icon(Icons.info_outline, color: Color(0xAAE5C158), size: 14),
+                                    const SizedBox(width: 3),
+                                    const Icon(Icons.info_outline, color: Color(0xAAE5C158), size: 13),
                                   ],
                                 ),
                                 Text(
                                   'الجزء $juz • صفحة $_currentPage${_sleepMinutesLeft > 0 ? " • ⏱ $_sleepMinutesLeftد" : ""}',
-                                  style: const TextStyle(color: Color(0xFFE5C158), fontSize: 12),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Color(0xFFE5C158), fontSize: 11.5),
                                 ),
                               ],
                             ),
                           ),
                         ),
                         IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
                           icon: Icon(
                             Icons.compare_arrows,
+                            size: 20,
                             color: _mutashabihatMode ? const Color(0xFF4DB6AC) : const Color(0xFFE5C158),
                           ),
                           tooltip: _mutashabihatMode ? 'إيقاف تظليل المتشابهات' : 'تظليل المتشابهات على المصحف',
                           onPressed: _toggleMutashabihatMode,
                         ),
                         IconButton(
-                          icon: const Icon(Icons.color_lens_outlined, color: Color(0xFFE5C158)),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
+                          icon: const Icon(Icons.color_lens_outlined, color: Color(0xFFE5C158), size: 20),
                           tooltip: 'أحكام التجويد للآيات',
                           onPressed: () => _openTafsirSheet(focusAyah: _selectedAyah, initialTab: 4),
                         ),
                         IconButton(
-                          icon: const Icon(Icons.share, color: Colors.white),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
+                          icon: const Icon(Icons.share, color: Colors.white, size: 19),
                           tooltip: 'مشاركة الصفحة',
                           onPressed: _shareCurrentPage,
                         ),
                         IconButton(
-                          icon: const Icon(Icons.mic, color: Color(0xFFE5C158)),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
+                          icon: const Icon(Icons.mic, color: Color(0xFFE5C158), size: 20),
                           tooltip: 'بحث صوتي',
                           onPressed: () => _openSearchSheet(startVoiceImmediately: true),
                         ),
                         IconButton(
-                          icon: const Icon(Icons.search, color: Colors.white),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
+                          icon: const Icon(Icons.search, color: Colors.white, size: 20),
                           tooltip: 'بحث',
                           onPressed: _openSearchSheet,
                         ),
                         IconButton(
-                          icon: const Icon(Icons.bookmark, color: Color(0xFFE5C158)),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
+                          icon: const Icon(Icons.bookmark, color: Color(0xFFE5C158), size: 20),
                           tooltip: 'الفواصل',
                           onPressed: () => _openBookmarksSheet(),
                         ),
@@ -4123,16 +4245,19 @@ class _AyahOverlayPainter extends CustomPainter {
         firstRect ??= r;
         lastRect = r;
         final rr = RRect.fromRectAndRadius(r, const Radius.circular(4));
+        final insetY = r.height * 0.06;
+        final hlRect = Rect.fromLTWH(r.left, r.top + insetY, r.width, (r.height - insetY * 2).clamp(4.0, r.height));
+        final hlRR = RRect.fromRectAndRadius(hlRect, const Radius.circular(5));
         if (isMasked) {
           canvas.drawRRect(rr, maskPaint);
           canvas.drawRRect(rr, maskBorder);
         } else if (isPlaying) {
-          canvas.drawRRect(rr, playPaint);
+          canvas.drawRRect(hlRR, playPaint);
         } else if (isSelected) {
-          canvas.drawRRect(rr, selectPaint);
+          canvas.drawRRect(hlRR, selectPaint);
         } else if (mutCount > 0) {
-          canvas.drawRRect(rr, mutPaint);
-          canvas.drawRRect(rr, mutBorder);
+          canvas.drawRRect(hlRR, mutPaint);
+          canvas.drawRRect(hlRR, mutBorder);
         }
 
 
