@@ -153,6 +153,22 @@ class QuranDataService {
           source: 'builtin',
         ),
         LibraryBook(
+          id: 'builtin.gharib',
+          name: 'السراج في بيان غريب القرآن (مدمج دون إنترنت)',
+          author: 'د. محمد الخضيري',
+          category: 'gharib',
+          language: 'ar',
+          source: 'builtin',
+        ),
+        LibraryBook(
+          id: 'builtin.irab',
+          name: 'الإعراب الميسر للقرآن الكريم (مدمج دون إنترنت)',
+          author: 'دار النفائس',
+          category: 'irab',
+          language: 'ar',
+          source: 'builtin',
+        ),
+        LibraryBook(
           id: 'ar.jalalayn',
           name: 'تفسير الجلالين',
           author: 'المحلي والسيوطي',
@@ -574,7 +590,7 @@ class QuranDataService {
   }
 
   Future<bool> isFullTafsirDownloaded(String editionId) async {
-    if (editionId == 'ar.muyassar') return true;
+    if (editionId == 'ar.muyassar' || editionId == 'builtin.gharib' || editionId == 'builtin.irab') return true;
     if (kIsWeb) return (_memFullTafsir[editionId]?.isNotEmpty ?? false);
     final f = await _fullTafsirFile(editionId);
     if (!await f.exists()) return false;
@@ -667,7 +683,7 @@ class QuranDataService {
     void Function(int done, int total)? onProgress,
     bool Function()? isCancelled,
   }) async {
-    if (editionId == 'ar.muyassar') return;
+    if (editionId == 'ar.muyassar' || editionId == 'builtin.gharib' || editionId == 'builtin.irab') return;
     if (editionId.startsWith('mh:')) {
       final parts = editionId.split(':');
       if (parts.length < 4) throw Exception('معرف الكتاب غير صالح');
@@ -733,6 +749,27 @@ class QuranDataService {
   Future<Map<String, String>> loadExtraTafsirForPage(int page, String editionId) async {
     if (editionId == 'ar.muyassar') {
       return {for (final a in getPageAyahs(page)) '${a.surah}:${a.ayah}': a.muyassar};
+    }
+    if (editionId == 'builtin.gharib' || editionId == 'builtin.irab') {
+      if (_memFullTafsir.containsKey(editionId)) {
+        return _memFullTafsir[editionId]!;
+      }
+      final assetPath = editionId == 'builtin.gharib'
+          ? 'assets/data/builtin_gharib.json'
+          : 'assets/data/builtin_irab.json';
+      try {
+        final raw = await rootBundle.loadString(assetPath);
+        final decoded = json.decode(raw) as Map<String, dynamic>;
+        final m = decoded.map((k, v) => MapEntry(k, v.toString()));
+        _memFullTafsir[editionId] = m;
+        return m;
+      } catch (_) {
+        // Fallback online if asset missing in dev build
+        final fallbackId = editionId == 'builtin.gharib'
+            ? 'mh:gharib:ar:quranpedia-tafsir-2013'
+            : 'mh:irab:ar:al-i-rab-al-muyassar';
+        return loadExtraTafsirForPage(page, fallbackId);
+      }
     }
     if (_memFullTafsir.containsKey(editionId)) {
       return _memFullTafsir[editionId]!;

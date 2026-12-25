@@ -69,8 +69,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   final Set<String> _revealedAyahKeys = {};
 
   String _selectedTafsirId = 'ar.muyassar';
-  String _selectedIrabId = '';
-  String _selectedGharibId = '';
+  String _selectedIrabId = 'builtin.irab';
+  String _selectedGharibId = 'builtin.gharib';
   bool _mutashabihatMode = false;
   final Map<int, Map<String, int>> _mutashabihatPageCache = {};
   final Set<int> _mutashabihatComputing = {};
@@ -200,8 +200,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       _splitTafsirMode = savedSplit;
       _hifzMaskMode = savedHifz;
       _mutashabihatMode = savedMut;
-      _selectedIrabId = savedIrab;
-      _selectedGharibId = savedGharib;
+      _selectedIrabId = savedIrab.isEmpty ? 'builtin.irab' : savedIrab;
+      _selectedGharibId = savedGharib.isEmpty ? 'builtin.gharib' : savedGharib;
       _bookmarks = bms;
       _ayahNotes = notes;
       _loadPageMeta(_currentPage);
@@ -296,6 +296,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
 
   Future<String?> _resolveCategoryBookId(String category, String currentId) async {
     if (currentId.isNotEmpty) return currentId;
+    if (category == 'gharib') return 'builtin.gharib';
+    if (category == 'irab') return 'builtin.irab';
     try {
       final catalog = await QuranDataService.instance.loadLibraryCatalog();
       final arBooks = catalog.where((b) => b.category == category && b.language == 'ar').toList();
@@ -1154,14 +1156,22 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 minChildSize: 0.42,
                 builder: (_, __) => Column(
                   children: [
-                    // مقبض السحب العلوي (تصميم وحي)
-                    Container(
-                      width: 42,
-                      height: 4.5,
-                      margin: const EdgeInsets.only(top: 10, bottom: 6),
-                      decoration: BoxDecoration(
-                        color: isDark ? Colors.white24 : Colors.black26,
-                        borderRadius: BorderRadius.circular(4),
+                    // مقبض السحب العلوي — ضغطة واحدة عليه تُغلق النافذة فوراً
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => Navigator.pop(ctx),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.only(top: 10, bottom: 10),
+                        alignment: Alignment.center,
+                        child: Container(
+                          width: 48,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: isDark ? Colors.white38 : Colors.black38,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
                       ),
                     ),
                     // شريط العنوان والإجراءات السريعة على الآية
@@ -3458,9 +3468,10 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       const double pad = 64;
       final surahName = surahNameByNumber(a.surah);
 
-      // قصّ الآية الحقيقية بخط العابد مباشرة من صفحة المصحف المخطوط
+      // قصّ الآية المطلوبة فقط (سطراً بسطر) بخط العابد دون إظهار أي آية مجاورة
       ui.Image? pageImg;
-      Rect? srcCropRect;
+      final List<Rect> lineSrcRects = [];
+      double fullInnerPxW = 650.0;
       try {
         final pageFile = await PageImageService.instance.getShareablePageFile(a.page);
         if (pageFile != null && await pageFile.exists()) {
@@ -3471,6 +3482,10 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
 
           final pageBoxes = QuranDataService.instance.getPageBoxes(a.page, useRasm: _usePlainEdition);
           final innerBox = QuranDataService.instance.getPageInnerBox(a.page, useRasm: _usePlainEdition);
+          final imgW = pageImg.width.toDouble();
+          final imgH = pageImg.height.toDouble();
+          fullInnerPxW = (innerBox.width * imgW).clamp(200.0, imgW);
+
           AyahBox? targetBox;
           for (final b in pageBoxes) {
             if (b.surah == a.surah && b.ayah == a.ayah && b.rects.isNotEmpty) {
@@ -3479,32 +3494,20 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
             }
           }
           if (targetBox != null) {
-            double minL = 1.0, minT = 1.0, maxR = 0.0, maxB = 0.0;
             for (final nr in targetBox.rects) {
-              if (nr.left < minL) minL = nr.left;
-              if (nr.top < minT) minT = nr.top;
-              if (nr.right > maxR) maxR = nr.right;
-              if (nr.bottom > maxB) maxB = nr.bottom;
-            }
-            if (targetBox.rects.length > 1) {
-              minL = innerBox.left;
-              maxR = innerBox.right;
-            } else {
-              minL = (minL - 0.018).clamp(innerBox.left, innerBox.right);
-              maxR = (maxR + 0.018).clamp(innerBox.left, innerBox.right);
-            }
-            minT = (minT - 0.008).clamp(0.0, 1.0);
-            maxB = (maxB + 0.008).clamp(0.0, 1.0);
-            final imgW = pageImg.width.toDouble();
-            final imgH = pageImg.height.toDouble();
-            if (maxR > minL + 0.04 && maxB > minT + 0.015) {
-              srcCropRect = Rect.fromLTRB(minL * imgW, minT * imgH, maxR * imgW, maxB * imgH);
+              final l = (nr.left - 0.008).clamp(innerBox.left, innerBox.right);
+              final r = (nr.right + 0.008).clamp(innerBox.left, innerBox.right);
+              final t = (nr.top - 0.004).clamp(0.0, 1.0);
+              final b = (nr.bottom + 0.004).clamp(0.0, 1.0);
+              if (r > l + 0.02 && b > t + 0.01) {
+                lineSrcRects.add(Rect.fromLTRB(l * imgW, t * imgH, r * imgW, b * imgH));
+              }
             }
           }
         }
       } catch (_) {
         pageImg = null;
-        srcCropRect = null;
+        lineSrcRects.clear();
       }
 
       final headerTp = TextPainter(
@@ -3516,22 +3519,39 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
         textAlign: TextAlign.center,
       )..layout(maxWidth: w - pad * 2);
 
-      // ارتفاع صندوق الآية (صورة بخط العابد أو نص احتياطي عند تعذر قراءة الصورة)
-      double calligraphyBoxW = w - pad * 2;
-      double calligraphyImgW = 0;
-      double calligraphyImgH = 0;
+      // حساب مقياس موحّد لجميع أسطر الآية المختارة فقط لتظهر بحجم خط متناسق ونظيف
+      final double calligraphyBoxW = w - pad * 2;
+      final double maxStripW = calligraphyBoxW - 44;
+      final List<Size> lineDstSizes = [];
       double calligraphyBoxH = 0;
       TextPainter? fallbackAyahTp;
 
-      if (pageImg != null && srcCropRect != null) {
-        final maxImgW = calligraphyBoxW - 36;
-        final aspect = srcCropRect.width / srcCropRect.height;
-        calligraphyImgW = maxImgW;
-        calligraphyImgH = (maxImgW / aspect).clamp(96.0, 620.0);
-        if (calligraphyImgH == 620.0) {
-          calligraphyImgW = (620.0 * aspect).clamp(240.0, maxImgW);
+      if (pageImg != null && lineSrcRects.isNotEmpty) {
+        double maxSrcW = 0;
+        for (final sr in lineSrcRects) {
+          if (sr.width > maxSrcW) maxSrcW = sr.width;
         }
-        calligraphyBoxH = calligraphyImgH + 36;
+        // مقياس موحد يحافظ على تناسب حجم الخط ولا يكبّر سطراً قصيراً بشكل مبالغ
+        final double refW = maxSrcW > fullInnerPxW * 0.65 ? maxSrcW : fullInnerPxW * 0.72;
+        double scale = (maxStripW / refW).clamp(0.5, 2.2);
+        double totalH = 0;
+        for (final sr in lineSrcRects) {
+          totalH += sr.height * scale;
+        }
+        const double lineGap = 10.0;
+        totalH += lineGap * (lineSrcRects.length - 1);
+        if (totalH > 680.0) {
+          scale *= 680.0 / totalH;
+        }
+        totalH = 0;
+        for (final sr in lineSrcRects) {
+          final dw = (sr.width * scale).clamp(40.0, maxStripW);
+          final dh = sr.height * (dw / sr.width);
+          lineDstSizes.add(Size(dw, dh));
+          totalH += dh;
+        }
+        totalH += lineGap * (lineSrcRects.length - 1);
+        calligraphyBoxH = totalH + 44;
       } else {
         fallbackAyahTp = TextPainter(
           text: TextSpan(
@@ -3612,8 +3632,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       );
       y += 28;
 
-      if (pageImg != null && srcCropRect != null) {
-        // إطار ورقي كريمي أنيق مذهب يحتضن الآية الحقيقية بخط العابد
+      if (pageImg != null && lineSrcRects.isNotEmpty) {
+        // إطار ورقي كريمي مذهب يعرض الآية المختارة وحدها بخط العابد سطراً بسطر
         final frameRect = RRect.fromRectAndRadius(
           Rect.fromLTWH(pad, y, calligraphyBoxW, calligraphyBoxH),
           const Radius.circular(18),
@@ -3626,21 +3646,22 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
             ..style = PaintingStyle.stroke
             ..strokeWidth = 2.5,
         );
-        final dstRect = Rect.fromLTWH(
-          (w - calligraphyImgW) / 2,
-          y + (calligraphyBoxH - calligraphyImgH) / 2,
-          calligraphyImgW,
-          calligraphyImgH,
-        );
-        canvas.save();
-        canvas.clipRRect(RRect.fromRectAndRadius(dstRect, const Radius.circular(10)));
-        canvas.drawImageRect(
-          pageImg,
-          srcCropRect,
-          dstRect,
-          Paint()..filterQuality = FilterQuality.high,
-        );
-        canvas.restore();
+        double curY = y + 22;
+        for (int i = 0; i < lineSrcRects.length; i++) {
+          final sr = lineSrcRects[i];
+          final ds = lineDstSizes[i];
+          final dstRect = Rect.fromLTWH((w - ds.width) / 2, curY, ds.width, ds.height);
+          canvas.save();
+          canvas.clipRRect(RRect.fromRectAndRadius(dstRect, const Radius.circular(6)));
+          canvas.drawImageRect(
+            pageImg,
+            sr,
+            dstRect,
+            Paint()..filterQuality = FilterQuality.high,
+          );
+          canvas.restore();
+          curY += ds.height + 10.0;
+        }
         pageImg.dispose();
         y += calligraphyBoxH + 34;
       } else if (fallbackAyahTp != null) {
@@ -4024,20 +4045,6 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                               ],
                             ),
                           ),
-                        ),
-                        IconButton(
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
-                          icon: const Icon(Icons.color_lens_outlined, color: Color(0xFFE5C158), size: 20),
-                          tooltip: 'أحكام التجويد للآيات',
-                          onPressed: () => _openTafsirSheet(focusAyah: _selectedAyah, initialTab: 4),
-                        ),
-                        IconButton(
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
-                          icon: const Icon(Icons.share, color: Colors.white, size: 19),
-                          tooltip: 'مشاركة الصفحة',
-                          onPressed: _shareCurrentPage,
                         ),
                         IconButton(
                           padding: EdgeInsets.zero,

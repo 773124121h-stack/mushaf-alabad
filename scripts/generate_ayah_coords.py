@@ -42,14 +42,16 @@ def find_inner_box(arr, page_num):
 
     l_band = np.where(mid_col[int(w * 0.08):int(w * 0.23)] > 0.55)[0]
     r_band = np.where(mid_col[int(w * 0.77):int(w * 0.92)] > 0.55)[0]
-    # Top & bottom frame lines are solid (>0.68); avoids matching dense line-15 calligraphy (e.g. Page 597)
-    t_band = np.where(mid_row[int(h * 0.07):int(h * 0.145)] > 0.68)[0]
+    # Top & bottom inner frame lines sit strictly in [0.112..0.145] and [0.855..0.905];
+    # using raw gray<175 (including gold-touched inner frame) avoids jumping to the outer border (e.g. Page 586)!
+    frame_row = (gray[:, int(w * 0.24):int(w * 0.76)] < 175).mean(axis=1)
+    t_band = np.where(frame_row[int(h * 0.112):int(h * 0.145)] > 0.65)[0]
     b_band = np.where(mid_row[int(h * 0.855):int(h * 0.93)] > 0.68)[0]
 
     # Tight inner edge of the ornamental frame (keeps 100% of edge calligraphy & top Surah banners unclipped!)
     x1 = (int(w * 0.08) + int(l_band[-1]) + 2) if len(l_band) else int(w * 0.180)
     x2 = (int(w * 0.77) + int(r_band[0]) - 2) if len(r_band) else int(w * 0.830)
-    y1 = (int(h * 0.07) + int(t_band[-1]) + 2) if len(t_band) else int(h * 0.132)
+    y1 = (int(h * 0.112) + int(t_band[-1]) + 2) if len(t_band) else int(h * 0.132)
     y2 = (int(h * 0.855) + int(b_band[0]) - 2) if len(b_band) else int(h * 0.872)
 
     if x2 - x1 < w * 0.50 or y2 - y1 < h * 0.55:
@@ -170,7 +172,7 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
                             q.append((ny, nx))
         bw = (mxx - mnx + 1) * 2
         bh = (mxy - mny + 1) * 2
-        if bw < 14 or bw > 68 or bh < 18 or bh > 74 or cnt < 9:
+        if bw < 11 or bw > 70 or bh < 16 or bh > 76 or cnt < 7:
             continue
         mx = ix1 + (mnx + mxx)
         my = iy1 + (mny + mxy)
@@ -187,7 +189,7 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
         cy1, cy2 = max(0, patch.shape[0] // 2 - 8), min(patch.shape[0], patch.shape[0] // 2 + 8)
         cx1, cx2 = max(0, patch.shape[1] // 2 - 8), min(patch.shape[1], patch.shape[1] // 2 + 8)
         center_white = (pgray[cy1:cy2, cx1:cx2] > 185).mean()
-        if dark_neutral.mean() >= 0.08 and red_px.mean() >= 0.04 and center_white >= 0.15:
+        if dark_neutral.mean() >= 0.07 and red_px.mean() >= 0.03 and center_white >= 0.08:
             raw.append((float(mx), float(my)))
 
     merged = []
@@ -375,11 +377,24 @@ def layout_section(ayahs, lines, rosettes, x1, x2, w, h, arr=None):
             prev_idx = ai
             prev_pos = next_pos
 
+    # Micro-center each line vertically onto its detected rosettes' actual Y (within +-18px)
+    adj_lines = list(lines)
+    by_line_y = {}
+    for li, _rx, ry in rosettes:
+        by_line_y.setdefault(li, []).append(ry)
+    for li, ys in by_line_y.items():
+        if 0 <= li < len(adj_lines) and ys:
+            ly1, ly2 = adj_lines[li]
+            mid = (ly1 + ly2) / 2.0
+            med_y = float(np.median(ys))
+            dy = max(-18.0, min(18.0, med_y - mid))
+            adj_lines[li] = (max(0, int(round(ly1 + dy))), min(h, int(round(ly2 + dy))))
+
     out = []
     cur_start = 0.0
     for idx, ayah in enumerate(ayahs):
         end_p = max(cur_start + 12.0, min(total_w, final_ends[idx]))
-        rects = linear_span_to_rects(cur_start, end_p, lines, x1, x2, w, h)
+        rects = linear_span_to_rects(cur_start, end_p, adj_lines, x1, x2, w, h)
         out.append({"s": ayah["s"], "a": ayah["a"], "r": rects})
         cur_start = end_p
         rem = line_w - (cur_start % line_w)
