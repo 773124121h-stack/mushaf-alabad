@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -102,6 +103,7 @@ class _ExtraPageTileState extends State<_ExtraPageTile> {
   static const _rawBase = 'https://raw.githubusercontent.com/773124121h-stack/mushaf-alabad/main/assets/extras';
 
   Future<ImageProvider?> _resolve() async {
+    if (kIsWeb) return NetworkImage('$_cdnBase/${widget.fileName}');
     final assetPath = 'assets/extras/${widget.fileName}';
     try {
       await rootBundle.load(assetPath);

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -31,6 +32,10 @@ class PageImageService {
   bool _cancelAllDownload = false;
 
   Future<void> init() async {
+    if (kIsWeb) {
+      _hasBundledAssets = false;
+      return;
+    }
     final dir = await getApplicationDocumentsDirectory();
     final cacheDir = Directory('${dir.path}/pages_cache');
     if (!await cacheDir.exists()) {
@@ -84,6 +89,7 @@ class PageImageService {
   }
 
   int countOfflinePages() {
+    if (kIsWeb) return 0;
     if (isBundledOffline) return 604;
     int count = 0;
     for (int p = 1; p <= 604; p++) {
@@ -97,6 +103,7 @@ class PageImageService {
   }
 
   Future<void> downloadAllPages({required void Function(int done, int total) onProgress}) async {
+    if (kIsWeb) return;
     if (isBundledOffline) {
       onProgress(604, 604);
       return;
@@ -134,6 +141,7 @@ class PageImageService {
   }
 
   Future<File?> getShareablePageFile(int pageNum) async {
+    if (kIsWeb) return null;
     final name = _fileName(pageNum);
     if (usePlainEdition && kPlainVariantPages.contains(pageNum)) {
       try {
@@ -183,6 +191,19 @@ class PageImageService {
   }
 
   Widget buildPageImage(int pageNum) {
+    if (kIsWeb) {
+      final name = _fileName(pageNum);
+      final url = (usePlainEdition && kPlainVariantPages.contains(pageNum))
+          ? '$_plainCdnBase/$name'
+          : '$_cdnBase/$name';
+      return Image.network(
+        url,
+        fit: BoxFit.fill,
+        loadingBuilder: (_, child, prog) =>
+            prog == null ? child : const Center(child: CircularProgressIndicator(color: Color(0xFF0B3B2E))),
+        errorBuilder: (_, __, ___) => Center(child: Text('صفحة $pageNum', style: const TextStyle(color: Colors.grey))),
+      );
+    }
     if (usePlainEdition && kPlainVariantPages.contains(pageNum)) {
       final name = _fileName(pageNum);
       if (_plainCacheDirPath != null) {

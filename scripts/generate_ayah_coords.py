@@ -79,7 +79,7 @@ def find_outer_box(arr, page_num, inner_box):
         cols = np.where(dark[int(h * 0.12):int(h * 0.88), :].mean(axis=0) > 0.08)[0]
         rows = np.where(dark[:, int(w * 0.12):int(w * 0.88)].mean(axis=1) > 0.08)[0]
         if len(cols) and len(rows):
-            return max(0, int(cols[0]) - 6), max(0, int(rows[0]) - 6), min(w, int(cols[-1]) + 6), min(h, int(rows[-1]) + 6)
+            return max(0, int(cols[0])), max(0, int(rows[0])), min(w, int(cols[-1]) + 1), min(h, int(rows[-1]) + 1)
         return int(w * 0.08), int(h * 0.08), int(w * 0.92), int(h * 0.92)
 
     # Detect the EXACT outer black line of Mushaf Al-Abad's ornamental frame on all 4 sides

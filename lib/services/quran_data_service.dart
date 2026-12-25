@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -22,6 +23,19 @@ class AyahItem {
   });
 }
 
+
+class SimilarAyahMatch {
+  final AyahItem ayah;
+  final int similarityPercent; // 100 = exact match
+  final bool isExact;
+
+  const SimilarAyahMatch({
+    required this.ayah,
+    required this.similarityPercent,
+    required this.isExact,
+  });
+}
+
 class AyahBox {
   final int surah;
   final int ayah;
@@ -37,6 +51,53 @@ class TafsirEdition {
   const TafsirEdition(this.id, this.name, {this.builtIn = false});
 }
 
+/// Book from the unified library (270+ Tafsirs, I'rab, Word Meanings/Gharib, Translations)
+class LibraryBook {
+  final String id; // unique key used in storage & selection
+  final String name;
+  final String author;
+  final String category; // 'tafsir', 'irab', 'gharib', 'translation'
+  final String language; // e.g. 'ar', 'en'
+  final String source; // 'builtin', 'alquran_cloud', 'mosahaf'
+  final String folder; // for mosahaf: 'tafsir', 'irab', 'gharib', 'translation'
+  final String slug; // for mosahaf: book folder id
+
+  const LibraryBook({
+    required this.id,
+    required this.name,
+    required this.author,
+    required this.category,
+    required this.language,
+    required this.source,
+    this.folder = '',
+    this.slug = '',
+  });
+
+  bool get isArabic => language == 'ar' || language.toLowerCase().contains('arab');
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'author': author,
+        'category': category,
+        'language': language,
+        'source': source,
+        'folder': folder,
+        'slug': slug,
+      };
+
+  factory LibraryBook.fromJson(Map<String, dynamic> j) => LibraryBook(
+        id: (j['id'] ?? '') as String,
+        name: (j['name'] ?? '') as String,
+        author: (j['author'] ?? '') as String,
+        category: (j['category'] ?? 'tafsir') as String,
+        language: (j['language'] ?? 'ar') as String,
+        source: (j['source'] ?? 'mosahaf') as String,
+        folder: (j['folder'] ?? '') as String,
+        slug: (j['slug'] ?? '') as String,
+      );
+}
+
 const List<TafsirEdition> kTafsirEditions = [
   TafsirEdition('ar.muyassar', 'التفسير الميسر (مدمج دون إنترنت)', builtIn: true),
   TafsirEdition('ar.jalalayn', 'تفسير الجلالين'),
@@ -50,6 +111,9 @@ class QuranDataService {
   static final QuranDataService instance = QuranDataService._();
   QuranDataService._();
 
+  static const _mosahafCdn = 'https://cdn.jsdelivr.net/gh/meibassam/mosahaf-tafseer@main';
+  static const _mosahafRaw = 'https://raw.githubusercontent.com/meibassam/mosahaf-tafseer/main';
+
   final Map<int, List<AyahItem>> _pages = {};
   final Map<int, List<AyahBox>> _coords = {};
   final Map<int, List<AyahBox>> _coordsRasm = {};
@@ -59,6 +123,9 @@ class QuranDataService {
   final Map<int, Rect> _pageOuterBoxesRasm = {};
   final List<AyahItem> _allAyahs = [];
   bool _loaded = false;
+
+  List<LibraryBook> _catalog = [];
+  final Map<String, LibraryBook> _catalogById = {};
 
   static final RegExp _diacritics = RegExp(r'[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]');
 
@@ -76,8 +143,60 @@ class QuranDataService {
         .trim();
   }
 
+  List<LibraryBook> _baseBooks() => const [
+        LibraryBook(
+          id: 'ar.muyassar',
+          name: 'التفسير الميسر (مدمج دون إنترنت)',
+          author: 'مجمع الملك فهد',
+          category: 'tafsir',
+          language: 'ar',
+          source: 'builtin',
+        ),
+        LibraryBook(
+          id: 'ar.jalalayn',
+          name: 'تفسير الجلالين',
+          author: 'المحلي والسيوطي',
+          category: 'tafsir',
+          language: 'ar',
+          source: 'alquran_cloud',
+        ),
+        LibraryBook(
+          id: 'ar.waseet',
+          name: 'التفسير الوسيط للقرآن الكريم',
+          author: 'محمد سيد طنطاوي',
+          category: 'tafsir',
+          language: 'ar',
+          source: 'alquran_cloud',
+        ),
+        LibraryBook(
+          id: 'ar.baghawi',
+          name: 'تفسير البغوي (معالم التنزيل)',
+          author: 'الإمام البغوي',
+          category: 'tafsir',
+          language: 'ar',
+          source: 'alquran_cloud',
+        ),
+        LibraryBook(
+          id: 'ar.qurtubi',
+          name: 'تفسير القرطبي (الجامع لأحكام القرآن)',
+          author: 'الإمام القرطبي',
+          category: 'tafsir',
+          language: 'ar',
+          source: 'alquran_cloud',
+        ),
+        LibraryBook(
+          id: 'ar.miqbas',
+          name: 'تنوير المقباس من تفسير ابن عباس',
+          author: 'الفيروزآبادي',
+          category: 'tafsir',
+          language: 'ar',
+          source: 'alquran_cloud',
+        ),
+      ];
+
   Future<void> init() async {
     if (_loaded) return;
+    _setCatalog(_baseBooks());
     try {
       final raw = await rootBundle.loadString('assets/data/quran_data.json');
       final Map<String, dynamic> decoded = json.decode(raw);
@@ -194,7 +313,125 @@ class QuranDataService {
       });
     } catch (_) {}
 
+    await _loadCachedCatalogOnly();
     _loaded = true;
+  }
+
+  void _setCatalog(List<LibraryBook> books) {
+    _catalog = books;
+    _catalogById.clear();
+    for (final b in books) {
+      _catalogById[b.id] = b;
+    }
+  }
+
+  LibraryBook? getBookById(String id) => _catalogById[id];
+
+  String getBookDisplayName(String id) {
+    final b = _catalogById[id];
+    if (b != null) return b.name;
+    for (final e in kTafsirEditions) {
+      if (e.id == id) return e.name;
+    }
+    return id;
+  }
+
+  Future<File> _catalogCacheFile() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/tafsir_library_catalog_v1.json');
+  }
+
+  Future<void> _loadCachedCatalogOnly() async {
+    if (kIsWeb) return;
+    try {
+      final f = await _catalogCacheFile();
+      if (await f.exists()) {
+        final list = json.decode(await f.readAsString()) as List;
+        final cached = list.map((e) => LibraryBook.fromJson(e as Map<String, dynamic>)).toList();
+        if (cached.isNotEmpty) {
+          final merged = <LibraryBook>[..._baseBooks()];
+          final seen = merged.map((e) => e.id).toSet();
+          for (final b in cached) {
+            if (seen.add(b.id)) merged.add(b);
+          }
+          _setCatalog(merged);
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<http.Response?> _getWithFallback(String relPath, {int timeoutSec = 20}) async {
+    for (final base in [_mosahafCdn, _mosahafRaw]) {
+      try {
+        final r = await http.get(Uri.parse('$base/$relPath')).timeout(Duration(seconds: timeoutSec));
+        if (r.statusCode == 200) return r;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// Dynamically loads all 270+ books (166 Tafsirs + 9 I'rab + 15 Gharib/Word Meanings + 87 Translations)
+  Future<List<LibraryBook>> loadLibraryCatalog({bool forceRefresh = false}) async {
+    if (!forceRefresh && _catalog.length > 20) return _catalog;
+    await _loadCachedCatalogOnly();
+    if (!forceRefresh && _catalog.length > 20) return _catalog;
+
+    final merged = <LibraryBook>[..._baseBooks()];
+    final seen = merged.map((e) => e.id).toSet();
+
+    for (final folder in ['tafsir', 'irab', 'gharib', 'translation']) {
+      final resp = await _getWithFallback('$folder/index.json', timeoutSec: 25);
+      if (resp == null) continue;
+      try {
+        final dec = json.decode(resp.body);
+        final rawItems = <dynamic>[];
+        if (dec is List) {
+          rawItems.addAll(dec);
+        } else if (dec is Map) {
+          for (final k in ['items', 'books', 'editions', 'data', 'tafsirs', 'translations', 'list']) {
+            if (dec[k] is List) {
+              rawItems.addAll(dec[k] as List);
+              break;
+            }
+          }
+          if (rawItems.isEmpty) {
+            for (final v in dec.values) {
+              if (v is List) rawItems.addAll(v);
+            }
+          }
+        }
+        for (final row in rawItems) {
+          if (row is! Map) continue;
+          final slug = (row['id'] ?? row['slug'] ?? row['key'] ?? '').toString().trim();
+          if (slug.isEmpty) continue;
+          final lang = (row['lang'] ?? row['language'] ?? row['language_code'] ?? 'ar').toString().trim();
+          final nameAr = (row['name_ar'] ?? row['arabic_name'] ?? row['title_ar'] ?? row['name'] ?? row['title'] ?? slug).toString().trim();
+          final author = (row['author_ar'] ?? row['author'] ?? '').toString().trim();
+          final fullId = 'mh:$folder:$lang:$slug';
+          if (seen.add(fullId)) {
+            merged.add(LibraryBook(
+              id: fullId,
+              name: nameAr,
+              author: author,
+              category: folder,
+              language: lang,
+              source: 'mosahaf',
+              folder: folder,
+              slug: slug,
+            ));
+          }
+        }
+      } catch (_) {}
+    }
+
+    _setCatalog(merged);
+    if (!kIsWeb && merged.length > _baseBooks().length) {
+      try {
+        final f = await _catalogCacheFile();
+        await f.writeAsString(json.encode(merged.map((e) => e.toJson()).toList()));
+      } catch (_) {}
+    }
+    return _catalog;
   }
 
   List<AyahItem> getPageAyahs(int page) => _pages[page] ?? const [];
@@ -217,6 +454,7 @@ class QuranDataService {
       (i.bottom + 0.038).clamp(0.6, 1.0),
     );
   }
+
   List<AyahItem> get allAyahs => _allAyahs;
 
   AyahItem? findAyah(int page, int surah, int ayah) {
@@ -243,6 +481,59 @@ class QuranDataService {
         .trim();
   }
 
+
+  /// Offline Mutashabihat engine: finds exact repeated ayahs & verbally similar ayahs across all 114 Surahs.
+  List<SimilarAyahMatch> findSimilarAyahs(AyahItem target, {int limit = 30}) {
+    final tClean = target.clean.trim();
+    if (tClean.isEmpty) return const [];
+    final tWords = tClean.split(RegExp(r'\s+')).where((w) => w.length >= 2).toList();
+    if (tWords.isEmpty) return const [];
+    final tSet = tWords.toSet();
+    final tBigrams = <String>{};
+    for (int i = 0; i + 1 < tWords.length; i++) {
+      tBigrams.add('${tWords[i]} ${tWords[i + 1]}');
+    }
+
+    final results = <SimilarAyahMatch>[];
+    for (final cand in _allAyahs) {
+      if (cand.surah == target.surah && cand.ayah == target.ayah) continue;
+      final cClean = cand.clean.trim();
+      if (cClean == tClean) {
+        results.add(SimilarAyahMatch(ayah: cand, similarityPercent: 100, isExact: true));
+        continue;
+      }
+      final cWords = cClean.split(RegExp(r'\s+')).where((w) => w.length >= 2).toList();
+      if (cWords.length < 2) continue;
+      final cSet = cWords.toSet();
+      int inter = 0;
+      for (final w in tSet) {
+        if (cSet.contains(w)) inter++;
+      }
+      if (inter < 2) continue;
+      final dice = (2.0 * inter) / (tSet.length + cSet.length);
+      double bonus = 0.0;
+      if (tBigrams.isNotEmpty) {
+        int biHits = 0;
+        for (int i = 0; i + 1 < cWords.length; i++) {
+          if (tBigrams.contains('${cWords[i]} ${cWords[i + 1]}')) biHits++;
+        }
+        if (biHits > 0) {
+          bonus = (biHits / tBigrams.length).clamp(0.0, 1.0) * 0.25;
+        }
+      }
+      final score = ((dice * 0.8 + bonus) * 100).round().clamp(1, 99);
+      if (score >= 42) {
+        results.add(SimilarAyahMatch(ayah: cand, similarityPercent: score, isExact: false));
+      }
+    }
+    results.sort((a, b) {
+      final cmp = b.similarityPercent.compareTo(a.similarityPercent);
+      if (cmp != 0) return cmp;
+      return a.ayah.page.compareTo(b.ayah.page);
+    });
+    return results.take(limit).toList();
+  }
+
   List<AyahItem> search(String query, {int limit = 80}) {
     final q = normalizeVoiceQuery(query);
     if (q.length < 2) return const [];
@@ -255,7 +546,6 @@ class QuranDataService {
     }
     if (exact.isNotEmpty) return exact;
 
-    // Fallback for voice recognition: match ayahs containing most spoken words
     final words = q.split(' ').where((w) => w.length >= 2).toList();
     if (words.length < 2) return exact;
     final scored = <MapEntry<int, AyahItem>>[];
@@ -273,21 +563,113 @@ class QuranDataService {
     return scored.take(limit).map((e) => e.value).toList();
   }
 
+  String _safeFileKey(String editionId) =>
+      editionId.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+
   Future<File> _fullTafsirFile(String editionId) async {
     final dir = await getApplicationDocumentsDirectory();
     final d = Directory('${dir.path}/tafsir_full');
     if (!await d.exists()) await d.create(recursive: true);
-    return File('${d.path}/$editionId.json');
+    return File('${d.path}/${_safeFileKey(editionId)}.json');
   }
 
   Future<bool> isFullTafsirDownloaded(String editionId) async {
     if (editionId == 'ar.muyassar') return true;
+    if (kIsWeb) return _memFullTafsir.containsKey(editionId);
     final f = await _fullTafsirFile(editionId);
     return f.exists();
   }
 
-  Future<void> downloadFullTafsir(String editionId) async {
+  Map<String, String> _parseMosahafSurahJson(dynamic decoded, int surahNum) {
+    final out = <String, String>{};
+    if (decoded is Map) {
+      final list = decoded['ayahs'] ?? decoded['verses'] ?? decoded['data'];
+      if (list is List) {
+        for (final item in list) {
+          if (item is Map) {
+            final aNum = item['ayah'] ?? item['aya'] ?? item['numberInSurah'] ?? item['verse'] ?? item['id'];
+            final txt = item['text'] ?? item['tafsir'] ?? item['content'] ?? item['value'] ?? '';
+            if (aNum != null && txt.toString().trim().isNotEmpty) {
+              out['$surahNum:$aNum'] = _stripHtml(txt.toString());
+            }
+          }
+        }
+      } else {
+        decoded.forEach((k, v) {
+          final aNum = int.tryParse(k.toString());
+          if (aNum != null && v != null) {
+            out['$surahNum:$aNum'] = _stripHtml(v.toString());
+          }
+        });
+      }
+    } else if (decoded is List) {
+      for (int i = 0; i < decoded.length; i++) {
+        final item = decoded[i];
+        if (item is Map) {
+          final aNum = item['ayah'] ?? item['aya'] ?? item['numberInSurah'] ?? (i + 1);
+          final txt = item['text'] ?? item['tafsir'] ?? item['content'] ?? '';
+          if (txt.toString().trim().isNotEmpty) {
+            out['$surahNum:$aNum'] = _stripHtml(txt.toString());
+          }
+        } else if (item != null) {
+          out['$surahNum:${i + 1}'] = _stripHtml(item.toString());
+        }
+      }
+    }
+    return out;
+  }
+
+  String _stripHtml(String raw) =>
+      raw.replaceAll(RegExp(r'<[^>]*>'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  Future<Map<String, String>> _fetchMosahafSurah(String folder, String lang, String slug, int surahNum) async {
+    final padded = surahNum.toString().padLeft(3, '0');
+    final candidates = [
+      '$folder/$lang/$slug/$padded.json',
+      '$folder/$lang/$slug/$surahNum.json',
+      '$folder/$slug/$padded.json',
+      '$folder/$slug/$surahNum.json',
+    ];
+    for (final path in candidates) {
+      final resp = await _getWithFallback(path, timeoutSec: 18);
+      if (resp != null) {
+        try {
+          return _parseMosahafSurahJson(json.decode(resp.body), surahNum);
+        } catch (_) {}
+      }
+    }
+    return {};
+  }
+
+  Future<void> downloadFullTafsir(
+    String editionId, {
+    void Function(int done, int total)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
     if (editionId == 'ar.muyassar') return;
+    if (editionId.startsWith('mh:')) {
+      final parts = editionId.split(':');
+      if (parts.length < 4) throw Exception('معرف الكتاب غير صالح');
+      final folder = parts[1];
+      final lang = parts[2];
+      final slug = parts.sublist(3).join(':');
+      final fullMap = <String, String>{};
+      for (int s = 1; s <= 114; s++) {
+        if (isCancelled != null && isCancelled()) return;
+        final sm = await _fetchMosahafSurah(folder, lang, slug, s);
+        fullMap.addAll(sm);
+        onProgress?.call(s, 114);
+      }
+      if (fullMap.isEmpty) throw Exception('تعذر تنزيل الكتاب، تحقق من اتصال الإنترنت');
+      if (!kIsWeb) {
+        final f = await _fullTafsirFile(editionId);
+        await f.writeAsString(json.encode(fullMap));
+      }
+      _memFullTafsir[editionId] = fullMap;
+      return;
+    }
+
+    onProgress?.call(1, 2);
     final resp = await http
         .get(Uri.parse('https://api.alquran.cloud/v1/quran/$editionId'))
         .timeout(const Duration(seconds: 60));
@@ -300,11 +682,17 @@ class QuranDataService {
         map['$sNum:${a['numberInSurah']}'] = a['text'].toString();
       }
     }
-    final f = await _fullTafsirFile(editionId);
-    await f.writeAsString(json.encode(map));
+    if (!kIsWeb) {
+      final f = await _fullTafsirFile(editionId);
+      await f.writeAsString(json.encode(map));
+    }
+    _memFullTafsir[editionId] = map;
+    onProgress?.call(2, 2);
   }
 
   Future<void> deleteFullTafsir(String editionId) async {
+    _memFullTafsir.remove(editionId);
+    if (kIsWeb) return;
     final f = await _fullTafsirFile(editionId);
     if (await f.exists()) await f.delete();
   }
@@ -318,22 +706,44 @@ class QuranDataService {
     if (_memFullTafsir.containsKey(editionId)) {
       return _memFullTafsir[editionId]!;
     }
-    final fullFile = await _fullTafsirFile(editionId);
-    if (await fullFile.exists()) {
-      final decoded = json.decode(await fullFile.readAsString()) as Map<String, dynamic>;
-      final m = decoded.map((k, v) => MapEntry(k, v.toString()));
-      _memFullTafsir[editionId] = m;
-      return m;
+    if (!kIsWeb) {
+      final fullFile = await _fullTafsirFile(editionId);
+      if (await fullFile.exists()) {
+        final decoded = json.decode(await fullFile.readAsString()) as Map<String, dynamic>;
+        final m = decoded.map((k, v) => MapEntry(k, v.toString()));
+        _memFullTafsir[editionId] = m;
+        return m;
+      }
     }
     // Page-level online fallback + cache
-    final dir = await getApplicationDocumentsDirectory();
-    final cacheDir = Directory('${dir.path}/tafsir/$editionId');
-    if (!await cacheDir.exists()) await cacheDir.create(recursive: true);
-    final file = File('${cacheDir.path}/page_$page.json');
-    if (await file.exists()) {
-      final decoded = json.decode(await file.readAsString()) as Map<String, dynamic>;
-      return decoded.map((k, v) => MapEntry(k, v.toString()));
+    File? file;
+    if (!kIsWeb) {
+      final dir = await getApplicationDocumentsDirectory();
+      final cacheDir = Directory('${dir.path}/tafsir/${_safeFileKey(editionId)}');
+      if (!await cacheDir.exists()) await cacheDir.create(recursive: true);
+      file = File('${cacheDir.path}/page_$page.json');
+      if (await file.exists()) {
+        final decoded = json.decode(await file.readAsString()) as Map<String, dynamic>;
+        return decoded.map((k, v) => MapEntry(k, v.toString()));
+      }
     }
+    if (editionId.startsWith('mh:')) {
+      final parts = editionId.split(':');
+      if (parts.length < 4) throw Exception('معرف الكتاب غير صالح');
+      final folder = parts[1];
+      final lang = parts[2];
+      final slug = parts.sublist(3).join(':');
+      final surahNums = getPageAyahs(page).map((a) => a.surah).toSet();
+      final map = <String, String>{};
+      for (final sNum in surahNums) {
+        final sm = await _fetchMosahafSurah(folder, lang, slug, sNum);
+        map.addAll(sm);
+      }
+      if (map.isEmpty) throw Exception('تحقق من الإنترنت أو نزّل الكتاب مسبقاً');
+      if (file != null) await file.writeAsString(json.encode(map));
+      return map;
+    }
+
     final resp = await http
         .get(Uri.parse('https://api.alquran.cloud/v1/page/$page/$editionId'))
         .timeout(const Duration(seconds: 20));
@@ -343,7 +753,7 @@ class QuranDataService {
     for (final a in data) {
       map['${a['surah']['number']}:${a['numberInSurah']}'] = a['text'].toString();
     }
-    await file.writeAsString(json.encode(map));
+    if (file != null) await file.writeAsString(json.encode(map));
     return map;
   }
 }

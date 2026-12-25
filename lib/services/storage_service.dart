@@ -7,6 +7,8 @@ class BookmarkItem {
   final String category;
   final String note;
   final int createdAt;
+  final int? surah;
+  final int? ayah;
 
   BookmarkItem({
     required this.id,
@@ -14,6 +16,8 @@ class BookmarkItem {
     required this.category,
     required this.note,
     required this.createdAt,
+    this.surah,
+    this.ayah,
   });
 
   Map<String, dynamic> toJson() => {
@@ -22,6 +26,8 @@ class BookmarkItem {
         'category': category,
         'note': note,
         'createdAt': createdAt,
+        if (surah != null) 'surah': surah,
+        if (ayah != null) 'ayah': ayah,
       };
 
   factory BookmarkItem.fromJson(Map<String, dynamic> j) => BookmarkItem(
@@ -30,13 +36,123 @@ class BookmarkItem {
         category: j['category'] as String,
         note: (j['note'] ?? '') as String,
         createdAt: (j['createdAt'] ?? 0) as int,
+        surah: j['surah'] as int?,
+        ayah: j['ayah'] as int?,
+      );
+}
+
+class AyahNote {
+  final String id;
+  final int surah;
+  final int ayah;
+  final int page;
+  final String note;
+  final int updatedAt;
+
+  AyahNote({
+    required this.id,
+    required this.surah,
+    required this.ayah,
+    required this.page,
+    required this.note,
+    required this.updatedAt,
+  });
+
+  String get key => '$surah:$ayah';
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'surah': surah,
+        'ayah': ayah,
+        'page': page,
+        'note': note,
+        'updatedAt': updatedAt,
+      };
+
+  factory AyahNote.fromJson(Map<String, dynamic> j) => AyahNote(
+        id: j['id'] as String,
+        surah: j['surah'] as int,
+        ayah: j['ayah'] as int,
+        page: j['page'] as int,
+        note: (j['note'] ?? '') as String,
+        updatedAt: (j['updatedAt'] ?? 0) as int,
+      );
+}
+
+class KhatmahPlan {
+  final String id;
+  final String title;
+  final int targetDays;
+  final int startPage;
+  final int currentPage;
+  final int completedDays;
+  final int createdAt;
+
+  KhatmahPlan({
+    required this.id,
+    required this.title,
+    required this.targetDays,
+    required this.startPage,
+    required this.currentPage,
+    required this.completedDays,
+    required this.createdAt,
+  });
+
+  int get totalPages => (604 - startPage + 1).clamp(1, 604);
+  int get pagesRead => (currentPage - startPage).clamp(0, totalPages);
+  int get remainingPages => (totalPages - pagesRead).clamp(0, totalPages);
+  int get pagesPerDay => (totalPages / targetDays.clamp(1, 365)).ceil().clamp(1, 604);
+  double get progress => (pagesRead / totalPages).clamp(0.0, 1.0);
+  int get nextWirdEndPage => (currentPage + pagesPerDay - 1).clamp(1, 604);
+  bool get isCompleted => pagesRead >= totalPages;
+
+  KhatmahPlan copyWith({
+    String? title,
+    int? targetDays,
+    int? startPage,
+    int? currentPage,
+    int? completedDays,
+  }) =>
+      KhatmahPlan(
+        id: id,
+        title: title ?? this.title,
+        targetDays: targetDays ?? this.targetDays,
+        startPage: startPage ?? this.startPage,
+        currentPage: currentPage ?? this.currentPage,
+        completedDays: completedDays ?? this.completedDays,
+        createdAt: createdAt,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'targetDays': targetDays,
+        'startPage': startPage,
+        'currentPage': currentPage,
+        'completedDays': completedDays,
+        'createdAt': createdAt,
+      };
+
+  factory KhatmahPlan.fromJson(Map<String, dynamic> j) => KhatmahPlan(
+        id: j['id'] as String,
+        title: (j['title'] ?? 'ختمة جديدة') as String,
+        targetDays: (j['targetDays'] ?? 30) as int,
+        startPage: (j['startPage'] ?? 1) as int,
+        currentPage: (j['currentPage'] ?? 1) as int,
+        completedDays: (j['completedDays'] ?? 0) as int,
+        createdAt: (j['createdAt'] ?? 0) as int,
       );
 }
 
 class StorageService {
   static const _kLastPage = 'last_page';
+  static const _kLastAyahSurah = 'last_ayah_surah';
+  static const _kLastAyahNum = 'last_ayah_num';
+  static const _kLastContinuousOffset = 'last_continuous_offset';
   static const _kTheme = 'reading_theme';
   static const _kBookmarks = 'bookmarks_list';
+  static const _kAyahNotes = 'ayah_notes_list';
+  static const _kKhatmahPlans = 'khatmah_plans_list';
   static const _kHideBorder = 'hide_border_frame';
   static const _kBrightness = 'screen_dimmer';
   static const _kScrollMode = 'scroll_mode'; // horizontal, vertical_page, vertical_continuous
@@ -45,9 +161,32 @@ class StorageService {
   static const _kStreamOnline = 'audio_stream_online';
   static const _kTafsirId = 'selected_tafsir_id';
   static const _kUsePlainEdition = 'use_rasm_edition_v2';
+  static const _kRepeatCount = 'audio_repeat_count';
+  static const _kPlaybackRate = 'audio_playback_rate';
+  static const _kAutoScrollSpeed = 'auto_scroll_speed';
+  static const _kSplitTafsirMode = 'split_tafsir_mode';
+  static const _kHifzMaskMode = 'hifz_mask_mode';
+  static const _kViewMode = 'mushaf_view_mode'; // mushaf, list
+  static const _kListFontSize = 'ayah_list_font_size';
 
   Future<int> getLastPage() async => (await SharedPreferences.getInstance()).getInt(_kLastPage) ?? 1;
   Future<void> saveLastPage(int page) async => (await SharedPreferences.getInstance()).setInt(_kLastPage, page);
+
+  Future<(int, int)> getLastAyah() async {
+    final p = await SharedPreferences.getInstance();
+    return (p.getInt(_kLastAyahSurah) ?? 0, p.getInt(_kLastAyahNum) ?? 0);
+  }
+
+  Future<void> saveLastAyah(int surah, int ayah) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt(_kLastAyahSurah, surah);
+    await p.setInt(_kLastAyahNum, ayah);
+  }
+
+  Future<double> getLastContinuousOffset() async =>
+      (await SharedPreferences.getInstance()).getDouble(_kLastContinuousOffset) ?? -1.0;
+  Future<void> saveLastContinuousOffset(double offset) async =>
+      (await SharedPreferences.getInstance()).setDouble(_kLastContinuousOffset, offset);
 
   Future<String> getReadingTheme() async => (await SharedPreferences.getInstance()).getString(_kTheme) ?? 'day';
   Future<void> saveReadingTheme(String mode) async => (await SharedPreferences.getInstance()).setString(_kTheme, mode);
@@ -76,6 +215,72 @@ class StorageService {
   Future<bool> getUsePlainEdition() async => (await SharedPreferences.getInstance()).getBool(_kUsePlainEdition) ?? false;
   Future<void> saveUsePlainEdition(bool val) async => (await SharedPreferences.getInstance()).setBool(_kUsePlainEdition, val);
 
+  Future<int> getRepeatCount() async => (await SharedPreferences.getInstance()).getInt(_kRepeatCount) ?? 1;
+  Future<void> saveRepeatCount(int val) async => (await SharedPreferences.getInstance()).setInt(_kRepeatCount, val);
+
+  Future<double> getPlaybackRate() async => (await SharedPreferences.getInstance()).getDouble(_kPlaybackRate) ?? 1.0;
+  Future<void> savePlaybackRate(double val) async => (await SharedPreferences.getInstance()).setDouble(_kPlaybackRate, val);
+
+  Future<double> getAutoScrollSpeed() async => (await SharedPreferences.getInstance()).getDouble(_kAutoScrollSpeed) ?? 1.5;
+  Future<void> saveAutoScrollSpeed(double val) async => (await SharedPreferences.getInstance()).setDouble(_kAutoScrollSpeed, val);
+
+  Future<bool> getSplitTafsirMode() async => (await SharedPreferences.getInstance()).getBool(_kSplitTafsirMode) ?? false;
+  Future<void> saveSplitTafsirMode(bool val) async => (await SharedPreferences.getInstance()).setBool(_kSplitTafsirMode, val);
+
+  Future<bool> getHifzMaskMode() async => (await SharedPreferences.getInstance()).getBool(_kHifzMaskMode) ?? false;
+  Future<void> saveHifzMaskMode(bool val) async => (await SharedPreferences.getInstance()).setBool(_kHifzMaskMode, val);
+
+  Future<String> getViewMode() async => (await SharedPreferences.getInstance()).getString(_kViewMode) ?? 'mushaf';
+  Future<void> saveViewMode(String mode) async => (await SharedPreferences.getInstance()).setString(_kViewMode, mode);
+
+  Future<double> getListFontSize() async => (await SharedPreferences.getInstance()).getDouble(_kListFontSize) ?? 22.0;
+  Future<void> saveListFontSize(double val) async => (await SharedPreferences.getInstance()).setDouble(_kListFontSize, val);
+
+  Future<void> saveFullStateSnapshot({
+    required int page,
+    required int ayahSurah,
+    required int ayahNum,
+    required double continuousOffset,
+    required String theme,
+    required double brightness,
+    required String scrollMode,
+    required bool showRibbon,
+    required String reciterId,
+    required bool streamOnline,
+    required String tafsirId,
+    required bool usePlainEdition,
+    required int repeatCount,
+    required double playbackRate,
+    required double autoScrollSpeed,
+    required bool splitTafsirMode,
+    required bool hifzMaskMode,
+    required String viewMode,
+    required double listFontSize,
+  }) async {
+    final p = await SharedPreferences.getInstance();
+    await Future.wait([
+      p.setInt(_kLastPage, page),
+      p.setInt(_kLastAyahSurah, ayahSurah),
+      p.setInt(_kLastAyahNum, ayahNum),
+      p.setDouble(_kLastContinuousOffset, continuousOffset),
+      p.setString(_kTheme, theme),
+      p.setDouble(_kBrightness, brightness),
+      p.setString(_kScrollMode, scrollMode),
+      p.setBool(_kShowRibbon, showRibbon),
+      p.setString(_kReciterId, reciterId),
+      p.setBool(_kStreamOnline, streamOnline),
+      p.setString(_kTafsirId, tafsirId),
+      p.setBool(_kUsePlainEdition, usePlainEdition),
+      p.setInt(_kRepeatCount, repeatCount),
+      p.setDouble(_kPlaybackRate, playbackRate),
+      p.setDouble(_kAutoScrollSpeed, autoScrollSpeed),
+      p.setBool(_kSplitTafsirMode, splitTafsirMode),
+      p.setBool(_kHifzMaskMode, hifzMaskMode),
+      p.setString(_kViewMode, viewMode),
+      p.setDouble(_kListFontSize, listFontSize),
+    ]);
+  }
+
   Future<List<BookmarkItem>> getBookmarks() async {
     final raw = (await SharedPreferences.getInstance()).getString(_kBookmarks);
     if (raw == null) return [];
@@ -86,5 +291,29 @@ class StorageService {
   Future<void> saveBookmarks(List<BookmarkItem> items) async {
     await (await SharedPreferences.getInstance())
         .setString(_kBookmarks, json.encode(items.map((e) => e.toJson()).toList()));
+  }
+
+  Future<List<AyahNote>> getAyahNotes() async {
+    final raw = (await SharedPreferences.getInstance()).getString(_kAyahNotes);
+    if (raw == null) return [];
+    final list = json.decode(raw) as List;
+    return list.map((e) => AyahNote.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<void> saveAyahNotes(List<AyahNote> items) async {
+    await (await SharedPreferences.getInstance())
+        .setString(_kAyahNotes, json.encode(items.map((e) => e.toJson()).toList()));
+  }
+
+  Future<List<KhatmahPlan>> getKhatmahPlans() async {
+    final raw = (await SharedPreferences.getInstance()).getString(_kKhatmahPlans);
+    if (raw == null) return [];
+    final list = json.decode(raw) as List;
+    return list.map((e) => KhatmahPlan.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<void> saveKhatmahPlans(List<KhatmahPlan> items) async {
+    await (await SharedPreferences.getInstance())
+        .setString(_kKhatmahPlans, json.encode(items.map((e) => e.toJson()).toList()));
   }
 }

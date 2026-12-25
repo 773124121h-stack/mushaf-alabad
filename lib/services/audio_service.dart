@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -43,6 +44,39 @@ class MushafAudioService {
   double playbackRate = 1.0;
   bool streamOnlineMode = true; // true = stream online (and cache), false = offline only
 
+  // تكرار مقطع محدد للحفظ (من آية إلى آية)
+  bool rangeRepeatEnabled = false;
+  int rangeSurah = 1;
+  int rangeStartAyah = 1;
+  int rangeEndAyah = 7;
+  int rangeRepeatCount = 3; // 2, 3, 5, 999 (∞)
+  int rangeRepeatDone = 0;
+
+  void setRangeRepeat({
+    required int surah,
+    required int startAyah,
+    required int endAyah,
+    required int repeatTimes,
+  }) {
+    final maxA = kSurahs[(surah - 1).clamp(0, 113)].ayahs;
+    final s = startAyah.clamp(1, maxA);
+    final e = endAyah.clamp(s, maxA);
+    rangeRepeatEnabled = true;
+    rangeSurah = surah;
+    rangeStartAyah = s;
+    rangeEndAyah = e;
+    rangeRepeatCount = repeatTimes;
+    rangeRepeatDone = 0;
+  }
+
+  void clearRangeRepeat() {
+    rangeRepeatEnabled = false;
+    rangeRepeatDone = 0;
+  }
+
+  bool isAtRangeEnd(int surah, int ayah) =>
+      rangeRepeatEnabled && surah == rangeSurah && ayah >= rangeEndAyah;
+
   String ayahUrl(ReciterInfo reciter, int surah, int ayah) {
     final s = surah.toString().padLeft(3, '0');
     final a = ayah.toString().padLeft(3, '0');
@@ -59,6 +93,7 @@ class MushafAudioService {
   }
 
   Future<int> countDownloadedInSurah(ReciterInfo reciter, int surahNum) async {
+    if (kIsWeb) return 0;
     final dir = await getApplicationDocumentsDirectory();
     final folder = Directory('${dir.path}/audio/${reciter.id}');
     if (!await folder.exists()) return 0;
@@ -90,7 +125,6 @@ class MushafAudioService {
       onProgress(a, total);
     }
   }
-
 
   Future<void> downloadRange(
     ReciterInfo reciter,
@@ -140,6 +174,12 @@ class MushafAudioService {
   }
 
   Future<String?> playAyah(AyahItem item) async {
+    if (kIsWeb) {
+      await player.stop();
+      await player.setPlaybackRate(playbackRate);
+      await player.play(UrlSource(ayahUrl(currentReciter, item.surah, item.ayah)));
+      return null;
+    }
     final file = await localFile(currentReciter, item.surah, item.ayah);
     await player.stop();
     await player.setPlaybackRate(playbackRate);
