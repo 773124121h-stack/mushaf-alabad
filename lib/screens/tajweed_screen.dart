@@ -7,12 +7,14 @@ class TajweedScreen extends StatefulWidget {
   final int initialPage;
   final String readingTheme;
   final AyahItem? focusAyah;
+  final int initialTab;
 
   const TajweedScreen({
     super.key,
     required this.initialPage,
     required this.readingTheme,
     this.focusAyah,
+    this.initialTab = 1,
   });
 
   @override
@@ -31,7 +33,7 @@ class _TajweedScreenState extends State<TajweedScreen> with SingleTickerProvider
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 2, vsync: this);
+    _tabCtrl = TabController(length: 2, vsync: this, initialIndex: widget.initialTab.clamp(0, 1));
     _page = widget.initialPage.clamp(1, 604);
     _load();
   }

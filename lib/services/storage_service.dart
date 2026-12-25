@@ -166,8 +166,9 @@ class StorageService {
   static const _kAutoScrollSpeed = 'auto_scroll_speed';
   static const _kSplitTafsirMode = 'split_tafsir_mode';
   static const _kHifzMaskMode = 'hifz_mask_mode';
-  static const _kViewMode = 'mushaf_view_mode'; // mushaf, list
-  static const _kListFontSize = 'ayah_list_font_size';
+  static const _kMutashabihatMode = 'mutashabihat_highlight_mode';
+  static const _kIrabId = 'selected_irab_id';
+  static const _kGharibId = 'selected_gharib_id';
 
   Future<int> getLastPage() async => (await SharedPreferences.getInstance()).getInt(_kLastPage) ?? 1;
   Future<void> saveLastPage(int page) async => (await SharedPreferences.getInstance()).setInt(_kLastPage, page);
@@ -230,11 +231,14 @@ class StorageService {
   Future<bool> getHifzMaskMode() async => (await SharedPreferences.getInstance()).getBool(_kHifzMaskMode) ?? false;
   Future<void> saveHifzMaskMode(bool val) async => (await SharedPreferences.getInstance()).setBool(_kHifzMaskMode, val);
 
-  Future<String> getViewMode() async => (await SharedPreferences.getInstance()).getString(_kViewMode) ?? 'mushaf';
-  Future<void> saveViewMode(String mode) async => (await SharedPreferences.getInstance()).setString(_kViewMode, mode);
+  Future<bool> getMutashabihatMode() async => (await SharedPreferences.getInstance()).getBool(_kMutashabihatMode) ?? false;
+  Future<void> saveMutashabihatMode(bool val) async => (await SharedPreferences.getInstance()).setBool(_kMutashabihatMode, val);
 
-  Future<double> getListFontSize() async => (await SharedPreferences.getInstance()).getDouble(_kListFontSize) ?? 22.0;
-  Future<void> saveListFontSize(double val) async => (await SharedPreferences.getInstance()).setDouble(_kListFontSize, val);
+  Future<String> getIrabId() async => (await SharedPreferences.getInstance()).getString(_kIrabId) ?? '';
+  Future<void> saveIrabId(String id) async => (await SharedPreferences.getInstance()).setString(_kIrabId, id);
+
+  Future<String> getGharibId() async => (await SharedPreferences.getInstance()).getString(_kGharibId) ?? '';
+  Future<void> saveGharibId(String id) async => (await SharedPreferences.getInstance()).setString(_kGharibId, id);
 
   Future<void> saveFullStateSnapshot({
     required int page,
@@ -254,8 +258,9 @@ class StorageService {
     required double autoScrollSpeed,
     required bool splitTafsirMode,
     required bool hifzMaskMode,
-    required String viewMode,
-    required double listFontSize,
+    required bool mutashabihatMode,
+    required String irabId,
+    required String gharibId,
   }) async {
     final p = await SharedPreferences.getInstance();
     await Future.wait([
@@ -276,8 +281,9 @@ class StorageService {
       p.setDouble(_kAutoScrollSpeed, autoScrollSpeed),
       p.setBool(_kSplitTafsirMode, splitTafsirMode),
       p.setBool(_kHifzMaskMode, hifzMaskMode),
-      p.setString(_kViewMode, viewMode),
-      p.setDouble(_kListFontSize, listFontSize),
+      p.setBool(_kMutashabihatMode, mutashabihatMode),
+      p.setString(_kIrabId, irabId),
+      p.setString(_kGharibId, gharibId),
     ]);
   }
 
