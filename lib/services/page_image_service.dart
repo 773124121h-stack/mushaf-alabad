@@ -190,6 +190,40 @@ class PageImageService {
     return null;
   }
 
+  /// تحميل وفك تشفير الصفحات المجاورة مسبقاً في الذاكرة لسلاسة فائقة عند التقليب
+  void precacheAdjacentPages(BuildContext context, int currentPage) {
+    final targets = [currentPage + 1, currentPage - 1, currentPage + 2];
+    for (final p in targets) {
+      if (p < 1 || p > 604) continue;
+      final name = _fileName(p);
+      ImageProvider? provider;
+      if (kIsWeb) {
+        final url = (usePlainEdition && kPlainVariantPages.contains(p))
+            ? '$_plainCdnBase/$name'
+            : '$_cdnBase/$name';
+        provider = NetworkImage(url);
+      } else if (usePlainEdition && kPlainVariantPages.contains(p)) {
+        if (_plainCacheDirPath != null) {
+          final f = File('$_plainCacheDirPath/$name');
+          if (f.existsSync()) provider = FileImage(f);
+        }
+      } else if (isBundledOffline) {
+        provider = AssetImage('assets/pages/$name');
+      } else {
+        final local = _existingLocalFile(p);
+        if (local != null) {
+          provider = FileImage(local);
+        } else {
+          // تنزيل صامت في الخلفية للصفحة التالية في النسخة الخفيفة
+          resolveOrDownloadPageFile(p);
+        }
+      }
+      if (provider != null) {
+        precacheImage(provider, context).catchError((_) {});
+      }
+    }
+  }
+
   Widget buildPageImage(int pageNum) {
     if (kIsWeb) {
       final name = _fileName(pageNum);
@@ -199,6 +233,8 @@ class PageImageService {
       return Image.network(
         url,
         fit: BoxFit.fill,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
         loadingBuilder: (_, child, prog) =>
             prog == null ? child : const Center(child: CircularProgressIndicator(color: Color(0xFF0B3B2E))),
         errorBuilder: (_, __, ___) => Center(child: Text('صفحة $pageNum', style: const TextStyle(color: Colors.grey))),
@@ -209,7 +245,7 @@ class PageImageService {
       if (_plainCacheDirPath != null) {
         final cached = File('$_plainCacheDirPath/$name');
         if (cached.existsSync()) {
-          return Image.file(cached, fit: BoxFit.fill);
+          return Image.file(cached, fit: BoxFit.fill, gaplessPlayback: true, filterQuality: FilterQuality.medium);
         }
       }
       return FutureBuilder<ImageProvider?>(
@@ -220,7 +256,7 @@ class PageImageService {
             return const Center(child: CircularProgressIndicator(color: Color(0xFF0B3B2E)));
           }
           if (snap.data != null) {
-            return Image(image: snap.data!, fit: BoxFit.fill);
+            return Image(image: snap.data!, fit: BoxFit.fill, gaplessPlayback: true, filterQuality: FilterQuality.medium);
           }
           return _buildStandardPageImage(pageNum);
         },
@@ -234,6 +270,8 @@ class PageImageService {
       return Image.asset(
         'assets/pages/${_fileName(pageNum)}',
         fit: BoxFit.fill,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
         errorBuilder: (_, __, ___) => Center(child: Text('صفحة $pageNum', style: const TextStyle(color: Colors.grey))),
       );
     }
@@ -243,6 +281,8 @@ class PageImageService {
       return Image.file(
         local,
         fit: BoxFit.fill,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
         errorBuilder: (_, __, ___) => Center(child: Text('صفحة $pageNum', style: const TextStyle(color: Colors.grey))),
       );
     }

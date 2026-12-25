@@ -73,6 +73,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   String _selectedGharibId = '';
   bool _mutashabihatMode = false;
   final Map<int, Map<String, int>> _mutashabihatPageCache = {};
+  final Set<int> _mutashabihatComputing = {};
+  DateTime? _lastBackPressed;
   List<AyahNote> _ayahNotes = [];
   int _lastAyahSurah = 0;
   int _lastAyahNum = 0;
@@ -229,6 +231,9 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
         );
       }
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) PageImageService.instance.precacheAdjacentPages(context, _currentPage);
+    });
     _scheduleBarsAutoHide();
   }
 
@@ -241,16 +246,29 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     if (!_mutashabihatMode) return const {};
     final cached = _mutashabihatPageCache[pageNum];
     if (cached != null) return cached;
-    final ayahs = QuranDataService.instance.getPageAyahs(pageNum);
-    final counts = <String, int>{};
-    for (final a in ayahs) {
-      final matches = QuranDataService.instance.findSimilarAyahs(a, limit: 15);
-      if (matches.isNotEmpty) {
-        counts[_ayahKey(a.surah, a.ayah)] = matches.length;
-      }
+    if (!_mutashabihatComputing.contains(pageNum)) {
+      _mutashabihatComputing.add(pageNum);
+      Future.delayed(const Duration(milliseconds: 90), () {
+        if (!mounted || !_mutashabihatMode) {
+          _mutashabihatComputing.remove(pageNum);
+          return;
+        }
+        final ayahs = QuranDataService.instance.getPageAyahs(pageNum);
+        final counts = <String, int>{};
+        for (final a in ayahs) {
+          final matches = QuranDataService.instance.findSimilarAyahs(a, limit: 15);
+          if (matches.isNotEmpty) {
+            counts[_ayahKey(a.surah, a.ayah)] = matches.length;
+          }
+        }
+        _mutashabihatPageCache[pageNum] = counts;
+        _mutashabihatComputing.remove(pageNum);
+        if (mounted && (pageNum - _currentPage).abs() <= 1) {
+          setState(() {});
+        }
+      });
     }
-    _mutashabihatPageCache[pageNum] = counts;
-    return counts;
+    return const {};
   }
 
   void _toggleMutashabihatMode() {
@@ -401,6 +419,9 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     if (_isPlaying && !wasProgrammatic && _pageAyahs.isNotEmpty) {
       _playFromAyahIndex(0);
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) PageImageService.instance.precacheAdjacentPages(context, page);
+    });
   }
 
   String _ayahKey(int s, int a) => '$s:$a';
@@ -2554,6 +2575,10 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   }
 
   Widget _buildPageCard(int pageNum, ColorFilter? filter, AyahItem? playingAyah, {required bool continuous}) {
+    return RepaintBoundary(child: _buildPageCardInner(pageNum, filter, playingAyah, continuous: continuous));
+  }
+
+  Widget _buildPageCardInner(int pageNum, ColorFilter? filter, AyahItem? playingAyah, {required bool continuous}) {
     final boxes = pageNum == _currentPage ? _pageBoxes : QuranDataService.instance.getPageBoxes(pageNum, useRasm: _usePlainEdition);
     final mutCounts = _getPageMutashabihatCounts(pageNum);
 
@@ -3662,7 +3687,34 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     final filter = _pageColorFilter();
     final AyahItem? playingAyah = _isPlaying ? _playingAyahItem : null;
 
-    return Directionality(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_scaffoldKey.currentState?.isDrawerOpen == true) {
+          Navigator.of(context).pop();
+          return;
+        }
+        if (_selectedAyah != null) {
+          setState(() => _selectedAyah = null);
+          return;
+        }
+        final now = DateTime.now();
+        if (_lastBackPressed == null || now.difference(_lastBackPressed!) > const Duration(seconds: 2)) {
+          _lastBackPressed = now;
+          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              duration: Duration(seconds: 2),
+              content: Text('اضغط رجوع مرة أخرى للخروج من مصحف العابد'),
+            ),
+          );
+          return;
+        }
+        _persistAllState();
+        SystemNavigator.pop();
+      },
+      child: Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
         key: _scaffoldKey,
@@ -3976,17 +4028,6 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                         IconButton(
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
-                          icon: Icon(
-                            Icons.compare_arrows,
-                            size: 20,
-                            color: _mutashabihatMode ? const Color(0xFF4DB6AC) : const Color(0xFFE5C158),
-                          ),
-                          tooltip: _mutashabihatMode ? 'إيقاف تظليل المتشابهات' : 'تظليل المتشابهات على المصحف',
-                          onPressed: _toggleMutashabihatMode,
-                        ),
-                        IconButton(
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
                           icon: const Icon(Icons.color_lens_outlined, color: Color(0xFFE5C158), size: 20),
                           tooltip: 'أحكام التجويد للآيات',
                           onPressed: () => _openTafsirSheet(focusAyah: _selectedAyah, initialTab: 4),
@@ -4101,6 +4142,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
           ),
           ),
         ),
+      ),
       ),
     );
   }

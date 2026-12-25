@@ -126,7 +126,7 @@ def detect_gold_banners(arr, x1, y1, x2, y2, max_banners=99):
 
 def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
     """Detect crimson-ringed dark-outlined Ayah rosettes and merge left+right arcs."""
-    ix1, iy1, ix2, iy2 = x1 + 2, y1 + 2, x2 - 2, y2 - 2
+    ix1, iy1, ix2, iy2 = x1, y1 + 1, x2, y2 - 1
     sub = arr[iy1:iy2, ix1:ix2].astype(np.int16)
     r, g, b = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
     red = (r > 90) & (r - g > 30) & (r - b > 30) & (g < 145)
@@ -474,7 +474,7 @@ def build_rasm_special(page_num, ayahs, arr, x1, y1, x2, y2, w, h):
     return None
 
 
-def build_rects_for_page(page_num, ayahs, img_path, is_rasm=False):
+def build_rects_for_page(page_num, ayahs, img_path, is_rasm=False, next_page_starts_new=False):
     default_box = [0.180, 0.132, 0.830, 0.870, 0.130, 0.094, 0.880, 0.910]
     if not ayahs:
         return [], default_box, 0, 0
@@ -486,7 +486,8 @@ def build_rects_for_page(page_num, ayahs, img_path, is_rasm=False):
         x1, y1, x2, y2 = find_inner_box(arr, page_num)
         ox1, oy1, ox2, oy2 = find_outer_box(arr, page_num, (x1, y1, x2, y2))
         n_surah_starts = sum(1 for a in ayahs if a["a"] == 1)
-        banners = detect_gold_banners(arr, x1, y1, x2, y2, max_banners=n_surah_starts)
+        max_b = 0 if page_num in (1, 2) else (n_surah_starts + (1 if next_page_starts_new else 0))
+        banners = detect_gold_banners(arr, x1, y1, x2, y2, max_banners=max_b)
     else:
         arr = None
         w, h = 1000, 1400
@@ -517,60 +518,67 @@ def build_rects_for_page(page_num, ayahs, img_path, is_rasm=False):
         else:
             surah_groups[-1].append(a)
 
-    # Split rows into sections separated by golden Surah banners!
-    # Each banner starts a new section (skipping the banner row + Basmalah row if Surah not 1 or 9)
-    if arr is not None and len(banners) > 0 and len(surah_groups) > 1:
+    # Unified row classifier for ALL 604 pages:
+    # - Maps each golden banner to its exact single row index
+    # - Skips bottom orphan banners (row 14 when next page starts a new Surah, e.g. Page 584, 586, 590)
+    # - Skips top orphan Basmalah (row 0 when Surah starts at top & its banner was on previous page, e.g. Page 585, 587, 591)
+    # - Skips banner + Basmalah for every Surah start (except Al-Fatiha s=1 and At-Tawbah s=9)
+    banner_rows = set()
+    for by1, by2 in banners:
+        cy = (by1 + by2) / 2.0
+        r_idx = int(round((cy - y1) / step - 0.5))
+        r_idx = max(0, min(n_rows - 1, r_idx))
+        banner_rows.add(r_idx)
+
+    if page_num in (1, 2):
+        row_sections = [all_rows]
+    else:
+        skip_rows = set(banner_rows)
+        g0 = surah_groups[0][0]
+        if g0["a"] == 1 and g0["s"] not in (1, 9):
+            if 0 in banner_rows:
+                skip_rows.add(1)  # Banner at row 0 -> Basmalah at row 1
+            else:
+                skip_rows.add(0)  # Banner was at row 14 of previous page -> Basmalah at row 0!
+
+        mid_banners = sorted(r for r in banner_rows if 0 < r < n_rows - 1)
+        for bi, r_idx in enumerate(mid_banners):
+            g_idx = bi + 1
+            if g_idx < len(surah_groups):
+                g_next = surah_groups[g_idx][0]
+                if g_next["a"] == 1 and g_next["s"] not in (1, 9) and r_idx + 1 < n_rows:
+                    skip_rows.add(r_idx + 1)
+
         row_sections = [[]]
-        skip_basmalah = False
-        sec_idx = 0
-        for ly1, ly2 in all_rows:
-            cy = (ly1 + ly2) / 2.0
-            in_banner = any(by1 - 6 <= cy <= by2 + 6 for by1, by2 in banners)
-            if in_banner:
+        mid_set = set(mid_banners)
+        for r_idx in range(n_rows):
+            if r_idx in mid_set:
                 if row_sections[-1]:
                     row_sections.append([])
-                    sec_idx += 1
-                # Check if the upcoming surah group has Basmalah
-                if sec_idx < len(surah_groups) and surah_groups[sec_idx][0]["a"] == 1 and surah_groups[sec_idx][0]["s"] not in (1, 9):
-                    skip_basmalah = True
                 continue
-            if skip_basmalah:
-                skip_basmalah = False
+            if r_idx in skip_rows:
                 continue
-            row_sections[-1].append((ly1, ly2))
+            row_sections[-1].append(all_rows[r_idx])
 
-        if len(row_sections) == len(surah_groups) and all(len(rs) >= 1 for rs in row_sections):
-            out = []
-            snapped_total = 0
-            for grp, sec_lines in zip(surah_groups, row_sections):
-                sec_ros = detect_ayah_rosettes(arr, x1, y1, x2, y2, sec_lines)
-                sec_out, sec_snapped = layout_section(grp, sec_lines, sec_ros, x1, x2, w, h, arr=arr)
-                out.extend(sec_out)
-                snapped_total += sec_snapped
-            return out, box_norm, snapped_total, len(ayahs)
+    if len(row_sections) == len(surah_groups) and all(len(rs) >= 1 for rs in row_sections):
+        out = []
+        snapped_total = 0
+        for grp, sec_lines in zip(surah_groups, row_sections):
+            sec_ros = detect_ayah_rosettes(arr, x1, y1, x2, y2, sec_lines) if arr is not None else []
+            if page_num in (1, 2) and sec_ros:
+                # Filter out the bottom-right red decorative corner flower inside the opening frame
+                sec_ros = [r for r in sec_ros if not (r[0] == len(sec_lines) - 1 and r[1] > x2 - (x2 - x1) * 0.15)]
+            sec_out, sec_snapped = layout_section(grp, sec_lines, sec_ros, x1, x2, w, h, arr=arr)
+            out.extend(sec_out)
+            snapped_total += sec_snapped
+        return out, box_norm, snapped_total, len(ayahs)
 
-    # Standard single-surah page (or single banner at top of page)
-    lines = []
-    skip_next_basmalah = False
-    has_new_surah_with_basmalah = any(a["a"] == 1 and a["s"] not in (1, 9) for a in ayahs)
-    for ly1, ly2 in all_rows:
-        cy = (ly1 + ly2) / 2.0
-        if any(by1 - 6 <= cy <= by2 + 6 for by1, by2 in banners):
-            if has_new_surah_with_basmalah:
-                skip_next_basmalah = True
-            continue
-        if skip_next_basmalah:
-            skip_next_basmalah = False
-            continue
-        lines.append((ly1, ly2))
-    if len(lines) < 2:
-        lines = all_rows
-
-    rosettes = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines) if arr is not None else []
-    if page_num in (1, 2) and rosettes:
-        # Filter out the bottom-right red decorative corner flower inside the opening frame
-        rosettes = [r for r in rosettes if not (r[0] == len(lines) - 1 and r[1] > x2 - (x2 - x1) * 0.15)]
-    out, snapped = layout_section(ayahs, lines, rosettes, x1, x2, w, h, arr=arr)
+    # Safe fallback if banner count ever differs from surah_groups
+    flat_lines = [r for sec in row_sections for r in sec]
+    if len(flat_lines) < 2:
+        flat_lines = all_rows
+    rosettes = detect_ayah_rosettes(arr, x1, y1, x2, y2, flat_lines) if arr is not None else []
+    out, snapped = layout_section(ayahs, flat_lines, rosettes, x1, x2, w, h, arr=arr)
     return out, box_norm, snapped, len(ayahs)
 
 
@@ -587,7 +595,9 @@ def main():
         p_str = str(p)
         img_path = os.path.join(PAGES_DIR, f"{p:03d}.webp")
         ayahs = qdata.get(p_str, [])
-        rects, box_norm, snapped, cnt = build_rects_for_page(p, ayahs, img_path)
+        next_ayahs = qdata.get(str(p + 1), [])
+        next_new = bool(next_ayahs and next_ayahs[0]["a"] == 1)
+        rects, box_norm, snapped, cnt = build_rects_for_page(p, ayahs, img_path, next_page_starts_new=next_new)
         coords[p_str] = rects
         boxes[p_str] = box_norm
         total_snapped += snapped
@@ -620,7 +630,9 @@ def main():
             p_str = str(p)
             ayahs = qdata.get(p_str, [])
             img_path = os.path.join(PAGES_RASM_DIR, fname)
-            rects, box_norm, snapped, cnt = build_rects_for_page(p, ayahs, img_path, is_rasm=True)
+            next_ayahs = qdata.get(str(p + 1), [])
+            next_new = bool(next_ayahs and next_ayahs[0]["a"] == 1)
+            rects, box_norm, snapped, cnt = build_rects_for_page(p, ayahs, img_path, is_rasm=True, next_page_starts_new=next_new)
             coords_rasm[p_str] = rects
             boxes_rasm[p_str] = box_norm
             rasm_snapped += snapped
