@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import '../data/quran_topics_index.dart';
 
 class AyahItem {
   final int surah;
@@ -577,6 +578,54 @@ class QuranDataService {
     }
     scored.sort((a, b) => b.key.compareTo(a.key));
     return scored.take(limit).map((e) => e.value).toList();
+  }
+
+  AyahItem? getAyahBySurahAndNum(int surah, int ayah) {
+    for (final a in _allAyahs) {
+      if (a.surah == surah && a.ayah == ayah) return a;
+    }
+    return null;
+  }
+
+  /// بحث موضوعي وبالمعنى 100% دون إنترنت داخل نص الآيات والتفسير الميسر + المرادفات الدلالية
+  List<(AyahItem, String)> searchByMeaning(String query, {int limit = 60}) {
+    final q = normalizeArabic(query);
+    if (q.length < 2) return const [];
+
+    final expandedTerms = <String>{q};
+    final baseWords = q.split(RegExp(r'\s+')).where((w) => w.length >= 2).toList();
+    expandedTerms.addAll(baseWords);
+
+    kSemanticSynonyms.forEach((key, syns) {
+      final nk = normalizeArabic(key);
+      if (q.contains(nk) || nk.contains(q) || baseWords.any((w) => nk.contains(w) && w.length >= 3)) {
+        for (final s in syns) {
+          expandedTerms.add(normalizeArabic(s));
+        }
+      }
+    });
+
+    final scored = <(int, AyahItem, String)>[];
+    for (final item in _allAyahs) {
+      final normTafsir = normalizeArabic(item.muyassar);
+      int score = 0;
+      if (item.clean.contains(q)) score += 12;
+      if (normTafsir.contains(q)) score += 10;
+      for (final term in expandedTerms) {
+        if (term == q || term.length < 2) continue;
+        if (item.clean.contains(term)) score += 4;
+        if (normTafsir.contains(term)) score += 3;
+      }
+      if (score >= 4) {
+        scored.add((score, item, item.muyassar));
+      }
+    }
+    scored.sort((a, b) {
+      final cmp = b.$1.compareTo(a.$1);
+      if (cmp != 0) return cmp;
+      return a.$2.page.compareTo(b.$2.page);
+    });
+    return scored.take(limit).map((e) => (e.$2, e.$3)).toList();
   }
 
   String _safeFileKey(String editionId) =>

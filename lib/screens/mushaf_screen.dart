@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../data/madinah_index.dart';
+import '../data/quran_topics_index.dart';
 import '../services/audio_service.dart';
 import '../services/quran_data_service.dart';
 import '../services/storage_service.dart';
@@ -67,6 +68,15 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
 
   bool _hifzMaskMode = false;
   final Set<String> _revealedAyahKeys = {};
+  final stt.SpeechToText _tasmeeSpeech = stt.SpeechToText();
+  bool _voiceTasmeeActive = false;
+  bool _tasmeeListening = false;
+  bool _tasmeeStrictMode = true;
+  int _tasmeeReadingIndex = 0;
+  String _tasmeeStatus = '';
+  String _tasmeeAlertText = '';
+  String _tasmeeHintText = '';
+  int _tasmeeHintWordCount = 0;
 
   String _selectedTafsirId = 'ar.muyassar';
   String _selectedIrabId = 'builtin.irab';
@@ -323,6 +333,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     WidgetsBinding.instance.removeObserver(this);
     _sleepTimer?.cancel();
     _completeSub?.cancel();
+    _tasmeeSpeech.stop();
     _audio.dispose();
     _scrollAudioDebounce?.cancel();
     _barsAutoHideTimer?.cancel();
@@ -405,6 +416,10 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       _currentPage = page;
       _selectedAyah = null;
       _revealedAyahKeys.clear();
+      _tasmeeReadingIndex = 0;
+      _tasmeeAlertText = '';
+      _tasmeeHintText = '';
+      _tasmeeHintWordCount = 0;
       _loadPageMeta(page);
       if (!_isPlaying) {
         _playingIndex = -1;
@@ -420,6 +435,13 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     // إذا قلب المستخدم الصفحة يدوياً أثناء التلاوة -> ينتقل القارئ والتظليل تلقائياً لأول آية في الصفحة الجديدة
     if (_isPlaying && !wasProgrammatic && _pageAyahs.isNotEmpty) {
       _playFromAyahIndex(0);
+    }
+    if (_voiceTasmeeActive && _pageAyahs.isNotEmpty) {
+      _tasmeeSpeech.stop().then((_) {
+        Future.delayed(const Duration(milliseconds: 250), () {
+          if (mounted && _voiceTasmeeActive) _startTasmeeListenLoop();
+        });
+      });
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) PageImageService.instance.precacheAdjacentPages(context, page);
@@ -1175,6 +1197,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                       ),
                     ),
                     // شريط العنوان والإجراءات السريعة على الآية
+                    if (searchMode != 2)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
                       child: Row(
@@ -1586,7 +1609,312 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     return out.take(5).toList();
   }
 
-  void _openSearchSheet({bool startVoiceImmediately = false}) {
+  AyahItem? _currentTasmeeTarget() {
+    if (_pageAyahs.isEmpty) return null;
+    if (_hifzMaskMode) {
+      for (final a in _pageAyahs) {
+        if (!_revealedAyahKeys.contains(_ayahKey(a.surah, a.ayah))) {
+          return a;
+        }
+      }
+      return null;
+    }
+    if (_tasmeeReadingIndex < 0 || _tasmeeReadingIndex >= _pageAyahs.length) {
+      return null;
+    }
+    return _pageAyahs[_tasmeeReadingIndex];
+  }
+
+  String _harakaName(String ch) {
+    switch (ch) {
+      case '\u064E': return 'فتحة';
+      case '\u064F': return 'ضمة';
+      case '\u0650': return 'كسرة';
+      case '\u0652': return 'سكون';
+      case '\u0651': return 'شدة';
+      case '\u064B': return 'تنوين فتح';
+      case '\u064C': return 'تنوين ضم';
+      case '\u064D': return 'تنوين كسر';
+      case '\u0670': return 'ألف مدية';
+      default: return '';
+    }
+  }
+
+  String _describeWordEndingHaraka(String vowelledWord) {
+    final diacritics = RegExp(r'[\u064B-\u0652\u0670]');
+    final matches = diacritics.allMatches(vowelledWord).toList();
+    if (matches.isEmpty) return 'راجع الضبط والتشكيل';
+    final lastIdx = matches.last.start;
+    final names = <String>[];
+    for (int i = matches.length - 1; i >= 0; i--) {
+      if (lastIdx - matches[i].start <= 1) {
+        final n = _harakaName(matches[i].group(0)!);
+        if (n.isNotEmpty && !names.contains(n)) names.insert(0, n);
+      } else {
+        break;
+      }
+    }
+    if (names.isEmpty) return 'راجع الضبط والتشكيل';
+    return 'آخرها: ${names.join(' + ')}';
+  }
+
+  String _extractDiacriticsOnly(String word) {
+    return word.replaceAll(RegExp(r'[^\u064B-\u0652]'), '');
+  }
+
+  Future<void> _stopVoiceTasmee() async {
+    _voiceTasmeeActive = false;
+    _tasmeeListening = false;
+    try {
+      await _tasmeeSpeech.stop();
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _tasmeeStatus = '';
+        _tasmeeAlertText = '';
+        _tasmeeHintText = '';
+      });
+    }
+  }
+
+  Future<void> _startTasmeeListenLoop() async {
+    if (!mounted || !_voiceTasmeeActive) return;
+    final target = _currentTasmeeTarget();
+    if (target == null) {
+      if (!_hifzMaskMode && _currentPage < 604) {
+        _goToPage(_currentPage + 1);
+        return;
+      }
+      await _stopVoiceTasmee();
+      if (mounted) {
+        HapticFeedback.mediumImpact();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('أحسنت! أتممت تسميع صفحة $_currentPage بنجاح ✓')),
+        );
+      }
+      return;
+    }
+    setState(() {
+      _tasmeeListening = true;
+      final modeLabel = _hifzMaskMode ? 'تسميع الحفظ' : 'متابعة القراءة';
+      _tasmeeStatus = '$modeLabel • سورة ${surahNameByNumber(target.surah)} آية ${target.ayah}';
+    });
+    try {
+      await _tasmeeSpeech.listen(
+        localeId: 'ar_SA',
+        listenMode: stt.ListenMode.dictation,
+        partialResults: true,
+        onDevice: false,
+        onResult: (res) {
+          if (!mounted || !_voiceTasmeeActive) return;
+          final spoken = res.recognizedWords.trim();
+          if (spoken.isNotEmpty) {
+            _evaluateTasmeeSpeech(spoken);
+          }
+        },
+      );
+    } catch (_) {
+      if (mounted) setState(() => _tasmeeListening = false);
+    }
+  }
+
+  void _evaluateTasmeeSpeech(String spoken) {
+    final target = _currentTasmeeTarget();
+    if (target == null) return;
+
+    final rawTargetWords = target.text
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((w) => QuranDataService.normalizeArabic(w).length >= 2)
+        .toList();
+    final normTargetWords = rawTargetWords
+        .map((w) => QuranDataService.normalizeArabic(w))
+        .toList();
+
+    final rawSpokenWords = spoken
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((w) => QuranDataService.normalizeArabic(w).length >= 2)
+        .toList();
+    final normSpokenWords = rawSpokenWords
+        .map((w) => QuranDataService.normalizeArabic(w))
+        .toList();
+
+    if (normTargetWords.isEmpty || normSpokenWords.isEmpty) return;
+
+    final diacriticRegex = RegExp(r'[\u064B-\u0652]');
+    int hits = 0;
+    int lastMatchedTargetIdx = -1;
+    String? firstMissedRaw;
+    String? tashkeelMismatchMsg;
+
+    for (int ti = 0; ti < normTargetWords.length; ti++) {
+      final tw = normTargetWords[ti];
+      final rawTw = rawTargetWords[ti];
+      int foundSpokenIdx = -1;
+
+      for (int si = 0; si < normSpokenWords.length; si++) {
+        final sw = normSpokenWords[si];
+        final exactMatch = (sw == tw);
+        final looseMatch = !_tasmeeStrictMode &&
+            ((sw.length >= 3 && tw.contains(sw)) || (tw.length >= 3 && sw.contains(tw)));
+        if (exactMatch || looseMatch) {
+          foundSpokenIdx = si;
+          break;
+        }
+      }
+
+      if (foundSpokenIdx != -1) {
+        final rawSw = rawSpokenWords[foundSpokenIdx];
+        // If recognizer returned explicit Arabic diacritics, verify Tashkeel strictly
+        if (_tasmeeStrictMode && diacriticRegex.hasMatch(rawSw)) {
+          final expD = _extractDiacriticsOnly(rawTw);
+          final gotD = _extractDiacriticsOnly(rawSw);
+          if (expD.isNotEmpty && gotD.isNotEmpty && expD != gotD) {
+            tashkeelMismatchMsg ??= '⚠ انتبه للتشكيل في «$rawTw» (${_describeWordEndingHaraka(rawTw)})';
+            continue;
+          }
+        }
+        hits++;
+        lastMatchedTargetIdx = ti;
+      } else {
+        firstMissedRaw ??= rawTw;
+      }
+    }
+
+    final ratio = hits / normTargetWords.length;
+    final bool passed;
+    if (_tasmeeStrictMode) {
+      passed = tashkeelMismatchMsg == null &&
+          (normTargetWords.length <= 3
+              ? hits >= normTargetWords.length
+              : ratio >= 0.78);
+    } else {
+      passed = normTargetWords.length <= 2
+          ? hits >= normTargetWords.length
+          : (ratio >= 0.56 || (normTargetWords.length <= 4 && hits >= 2));
+    }
+
+    if (passed) {
+      HapticFeedback.lightImpact();
+      setState(() {
+        if (_hifzMaskMode) {
+          _revealedAyahKeys.add(_ayahKey(target.surah, target.ayah));
+        } else {
+          _tasmeeReadingIndex++;
+        }
+        _tasmeeAlertText = '';
+        _tasmeeHintText = '';
+        _tasmeeHintWordCount = 0;
+        _tasmeeStatus = '✓ ممتاز! سورة ${surahNameByNumber(target.surah)} آية ${target.ayah}';
+      });
+      final nextTarget = _currentTasmeeTarget();
+      if (nextTarget == null) {
+        if (!_hifzMaskMode && _currentPage < 604) {
+          _tasmeeSpeech.stop().then((_) {
+            Future.delayed(const Duration(milliseconds: 300), () {
+              if (mounted && _voiceTasmeeActive) _goToPage(_currentPage + 1);
+            });
+          });
+        } else {
+          _stopVoiceTasmee();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('ما شاء الله! أتممت تسميع صفحة $_currentPage بالكامل ✓')),
+          );
+        }
+      } else {
+        _tasmeeSpeech.stop().then((_) {
+          Future.delayed(const Duration(milliseconds: 220), () {
+            if (mounted && _voiceTasmeeActive) _startTasmeeListenLoop();
+          });
+        });
+      }
+    } else {
+      String alert = tashkeelMismatchMsg ?? '';
+      // If user already read past a skipped/mispronounced word, flag it with its full Tashkeel
+      if (alert.isEmpty && firstMissedRaw != null && lastMatchedTargetIdx >= 0) {
+        final missedIdx = rawTargetWords.indexOf(firstMissedRaw);
+        if (missedIdx < lastMatchedTargetIdx) {
+          alert = '⚠ راجع كلمة «$firstMissedRaw» (${_describeWordEndingHaraka(firstMissedRaw)})';
+        }
+      }
+      setState(() {
+        _tasmeeAlertText = alert;
+        _tasmeeStatus = 'سمعت: «$spoken»';
+      });
+    }
+  }
+
+  Future<void> _toggleVoiceTasmee({bool? forceHifzMask}) async {
+    if (_voiceTasmeeActive) {
+      await _stopVoiceTasmee();
+      return;
+    }
+    if (_isPlaying) {
+      await _togglePlayPage();
+    }
+    final ok = await _tasmeeSpeech.initialize(
+      onStatus: (st) {
+        if ((st == 'done' || st == 'notListening') && mounted && _voiceTasmeeActive) {
+          Future.delayed(const Duration(milliseconds: 350), () {
+            if (mounted && _voiceTasmeeActive && !_tasmeeSpeech.isListening) {
+              _startTasmeeListenLoop();
+            }
+          });
+        }
+      },
+      onError: (_) {
+        if (mounted && _voiceTasmeeActive) {
+          setState(() {
+            _tasmeeListening = false;
+            _tasmeeStatus = 'توقف الميكروفون مؤقتاً — اضغط «تسميع صوتي» للمتابعة';
+          });
+        }
+      },
+    );
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر تشغيل التسميع الصوتي — تأكد من إذن الميكروفون')),
+        );
+      }
+      return;
+    }
+    final nextHifz = forceHifzMask ?? _hifzMaskMode;
+    int startIdx = 0;
+    if (!nextHifz && _selectedAyah != null) {
+      final selIdx = _pageAyahs.indexWhere(
+        (a) => a.surah == _selectedAyah!.surah && a.ayah == _selectedAyah!.ayah,
+      );
+      if (selIdx >= 0) startIdx = selIdx;
+    }
+    setState(() {
+      _hifzMaskMode = nextHifz;
+      if (nextHifz) _mutashabihatMode = false;
+      _voiceTasmeeActive = true;
+      _tasmeeReadingIndex = startIdx;
+      _tasmeeAlertText = '';
+      _tasmeeHintText = '';
+      _tasmeeHintWordCount = 0;
+      _selectedAyah = null;
+    });
+    _storage.saveHifzMaskMode(nextHifz);
+    await _startTasmeeListenLoop();
+  }
+
+  void _promptNextTasmeeWords() {
+    final target = _currentTasmeeTarget();
+    if (target == null) return;
+    final words = target.text.trim().split(RegExp(r'\s+'));
+    if (words.isEmpty) return;
+    final nextCount = (_tasmeeHintWordCount + 2).clamp(2, words.length);
+    setState(() {
+      _tasmeeHintWordCount = nextCount;
+      _tasmeeHintText = 'تلقين (آية ${target.ayah}): ${words.take(nextCount).join(' ')}${nextCount < words.length ? ' ...' : ''}';
+    });
+  }
+
+  void _openSearchSheet({bool startVoiceImmediately = false, int initialMode = 0}) {
     final ctrl = TextEditingController();
     final speech = stt.SpeechToText();
     bool listening = false;
@@ -1599,6 +1927,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) {
         String q = '';
+        int searchMode = initialMode.clamp(0, 2); // 0=نص الآيات, 1=بالمعنى والتفسير, 2=الفهرس الموضوعي
+        QuranTopic? selectedTopic;
         return StatefulBuilder(builder: (ctx, setS) {
           Future<void> toggleVoice() async {
             if (listening) {
@@ -1667,19 +1997,86 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
             Future.microtask(toggleVoice);
           }
 
-          final matchedSurahs = _matchSurahsByVoiceOrText(q);
-          final results = QuranDataService.instance.search(q);
+          final matchedSurahs = searchMode == 0 ? _matchSurahsByVoiceOrText(q) : const <SurahInfo>[];
+          final results = searchMode == 0 ? QuranDataService.instance.search(q) : const <AyahItem>[];
+          final semanticResults = searchMode == 1 ? QuranDataService.instance.searchByMeaning(q) : const <(AyahItem, String)>[];
 
           return Directionality(
             textDirection: TextDirection.rtl,
             child: Padding(
               padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
               child: SizedBox(
-                height: MediaQuery.of(ctx).size.height * 0.82,
+                height: MediaQuery.of(ctx).size.height * 0.86,
                 child: Column(
                   children: [
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        speech.stop();
+                        Navigator.pop(ctx);
+                      },
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.only(top: 10, bottom: 6),
+                        alignment: Alignment.center,
+                        child: Container(
+                          width: 48,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: Colors.black26,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      ),
+                    ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: ChoiceChip(
+                              label: const Center(child: Text('نص الآيات', style: TextStyle(fontSize: 12.5))),
+                              selected: searchMode == 0,
+                              selectedColor: const Color(0xFF0B3B2E),
+                              labelStyle: TextStyle(
+                                color: searchMode == 0 ? const Color(0xFFE5C158) : Colors.black87,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              onSelected: (_) => setS(() { searchMode = 0; selectedTopic = null; }),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: ChoiceChip(
+                              label: const Center(child: Text('بالمعنى', style: TextStyle(fontSize: 12.5))),
+                              selected: searchMode == 1,
+                              selectedColor: const Color(0xFF0B3B2E),
+                              labelStyle: TextStyle(
+                                color: searchMode == 1 ? const Color(0xFFE5C158) : Colors.black87,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              onSelected: (_) => setS(() { searchMode = 1; selectedTopic = null; }),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: ChoiceChip(
+                              label: const Center(child: Text('المواضيع', style: TextStyle(fontSize: 12.5))),
+                              selected: searchMode == 2,
+                              selectedColor: const Color(0xFF0B3B2E),
+                              labelStyle: TextStyle(
+                                color: searchMode == 2 ? const Color(0xFFE5C158) : Colors.black87,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              onSelected: (_) => setS(() { searchMode = 2; }),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (searchMode != 2)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
                       child: Row(
                         children: [
                           Expanded(
@@ -1767,34 +2164,163 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                       ),
                     const Divider(height: 1),
                     Expanded(
-                      child: results.isEmpty
-                          ? Center(
-                              child: Text(
-                                q.length < 2
-                                    ? 'اكتب أو اضغط الميكروفون وانطق اسم السورة أو بداية الآية'
-                                    : (matchedSurahs.isNotEmpty ? 'اختر السورة من الأعلى' : 'لا توجد نتائج مطابقة'),
-                                textAlign: TextAlign.center,
-                              ),
-                            )
-                          : ListView.separated(
-                              itemCount: results.length,
-                              separatorBuilder: (_, __) => const Divider(height: 1),
-                              itemBuilder: (_, i) {
-                                final a = results[i];
-                                return ListTile(
-                                  title: Text(a.text, maxLines: 2, overflow: TextOverflow.ellipsis),
-                                  subtitle: Text('سورة ${surahNameByNumber(a.surah)} • آية ${a.ayah} • صفحة ${a.page}'),
-                                  onTap: () {
-                                    speech.stop();
-                                    Navigator.pop(ctx);
-                                    _goToPage(a.page);
-                                    Future.delayed(const Duration(milliseconds: 220), () {
-                                      if (mounted) setState(() => _selectedAyah = a);
-                                    });
+                      child: searchMode == 2
+                          ? (selectedTopic == null
+                              ? ListView.separated(
+                                  padding: const EdgeInsets.all(12),
+                                  itemCount: kQuranTopics.length,
+                                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                                  itemBuilder: (_, i) {
+                                    final topic = kQuranTopics[i];
+                                    return Card(
+                                      elevation: 1,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                        side: const BorderSide(color: Color(0x44D4AF37)),
+                                      ),
+                                      child: ListTile(
+                                        leading: CircleAvatar(
+                                          backgroundColor: const Color(0xFF0B3B2E),
+                                          child: Icon(topic.icon, color: const Color(0xFFE5C158), size: 20),
+                                        ),
+                                        title: Text(topic.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5)),
+                                        subtitle: Text(topic.subtitle, style: const TextStyle(fontSize: 12)),
+                                        trailing: const Icon(Icons.arrow_back_ios_new, size: 15, color: Color(0xFF0B3B2E)),
+                                        onTap: () => setS(() => selectedTopic = topic),
+                                      ),
+                                    );
                                   },
-                                );
-                              },
-                            ),
+                                )
+                              : Column(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                      color: const Color(0x180B3B2E),
+                                      child: Row(
+                                        children: [
+                                          IconButton(
+                                            visualDensity: VisualDensity.compact,
+                                            icon: const Icon(Icons.arrow_forward, color: Color(0xFF0B3B2E)),
+                                            onPressed: () => setS(() => selectedTopic = null),
+                                          ),
+                                          Expanded(
+                                            child: Text(
+                                              selectedTopic!.title,
+                                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0B3B2E)),
+                                            ),
+                                          ),
+                                          TextButton(
+                                            onPressed: () {
+                                              ctrl.text = selectedTopic!.keywords.first;
+                                              setS(() {
+                                                q = selectedTopic!.keywords.first;
+                                                searchMode = 1;
+                                                selectedTopic = null;
+                                              });
+                                            },
+                                            child: const Text('توسيع في التفسير', style: TextStyle(fontSize: 12)),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: ListView.separated(
+                                        itemCount: selectedTopic!.featuredAyahs.length,
+                                        separatorBuilder: (_, __) => const Divider(height: 1),
+                                        itemBuilder: (_, i) {
+                                          final ref = selectedTopic!.featuredAyahs[i];
+                                          final a = QuranDataService.instance.getAyahBySurahAndNum(ref.$1, ref.$2);
+                                          if (a == null) return const SizedBox.shrink();
+                                          return ListTile(
+                                            title: Text(a.text, maxLines: 2, overflow: TextOverflow.ellipsis),
+                                            subtitle: Text(
+                                              'سورة ${surahNameByNumber(a.surah)} • آية ${a.ayah} • صفحة ${a.page}\n${a.muyassar}',
+                                              maxLines: 3,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 12),
+                                            ),
+                                            isThreeLine: true,
+                                            onTap: () {
+                                              speech.stop();
+                                              Navigator.pop(ctx);
+                                              _goToPage(a.page);
+                                              Future.delayed(const Duration(milliseconds: 220), () {
+                                                if (mounted) setState(() => _selectedAyah = a);
+                                              });
+                                            },
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ],
+                                ))
+                          : searchMode == 1
+                              ? (semanticResults.isEmpty
+                                  ? Center(
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(20),
+                                        child: Text(
+                                          q.length < 2
+                                              ? 'ابحث بأي معنى أو موضوع دون إنترنت (مثل: بر الوالدين، الرزق، الصبر، السكينة، التوبة، الدعاء...)'
+                                              : 'لا توجد نتائج مطابقة — جرّب كلمة أقرب أو تصفّح تبويب «المواضيع»',
+                                          textAlign: TextAlign.center,
+                                        ),
+                                      ),
+                                    )
+                                  : ListView.separated(
+                                      itemCount: semanticResults.length,
+                                      separatorBuilder: (_, __) => const Divider(height: 1),
+                                      itemBuilder: (_, i) {
+                                        final item = semanticResults[i];
+                                        final a = item.$1;
+                                        return ListTile(
+                                          title: Text(a.text, maxLines: 2, overflow: TextOverflow.ellipsis),
+                                          subtitle: Text(
+                                            'سورة ${surahNameByNumber(a.surah)} • آية ${a.ayah} • صفحة ${a.page}\n${item.$2}',
+                                            maxLines: 3,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontSize: 12),
+                                          ),
+                                          isThreeLine: true,
+                                          onTap: () {
+                                            speech.stop();
+                                            Navigator.pop(ctx);
+                                            _goToPage(a.page);
+                                            Future.delayed(const Duration(milliseconds: 220), () {
+                                              if (mounted) setState(() => _selectedAyah = a);
+                                            });
+                                          },
+                                        );
+                                      },
+                                    ))
+                              : (results.isEmpty
+                                  ? Center(
+                                      child: Text(
+                                        q.length < 2
+                                            ? 'اكتب أو اضغط الميكروفون وانطق اسم السورة أو بداية الآية'
+                                            : (matchedSurahs.isNotEmpty ? 'اختر السورة من الأعلى' : 'لا توجد نتائج مطابقة'),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    )
+                                  : ListView.separated(
+                                      itemCount: results.length,
+                                      separatorBuilder: (_, __) => const Divider(height: 1),
+                                      itemBuilder: (_, i) {
+                                        final a = results[i];
+                                        return ListTile(
+                                          title: Text(a.text, maxLines: 2, overflow: TextOverflow.ellipsis),
+                                          subtitle: Text('سورة ${surahNameByNumber(a.surah)} • آية ${a.ayah} • صفحة ${a.page}'),
+                                          onTap: () {
+                                            speech.stop();
+                                            Navigator.pop(ctx);
+                                            _goToPage(a.page);
+                                            Future.delayed(const Duration(milliseconds: 220), () {
+                                              if (mounted) setState(() => _selectedAyah = a);
+                                            });
+                                          },
+                                        );
+                                      },
+                                    )),
                     ),
                   ],
                 ),
@@ -2269,6 +2795,9 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
             const Divider(color: Color(0x33FFFFFF)),
             _DrawerTile(icon: Icons.search, title: 'بحث في نصوص الآيات', onTap: () { Navigator.pop(context); _openSearchSheet(); }),
             _DrawerTile(icon: Icons.mic, title: 'البحث الصوتي (سورة أو آية)', onTap: () { Navigator.pop(context); _openSearchSheet(startVoiceImmediately: true); }),
+            _DrawerTile(icon: Icons.auto_awesome_outlined, title: 'البحث الموضوعي وبالمعنى (دون نت)', onTap: () { Navigator.pop(context); _openSearchSheet(initialMode: 2); }),
+            _DrawerTile(icon: Icons.hearing_outlined, title: 'التسميع الصوتي المباشر (أثناء القراءة)', onTap: () { Navigator.pop(context); _toggleVoiceTasmee(forceHifzMask: false); }),
+            _DrawerTile(icon: Icons.record_voice_over_outlined, title: 'التسميع الصوتي للحفظ (مع إخفاء الآيات)', onTap: () { Navigator.pop(context); _toggleVoiceTasmee(forceHifzMask: true); }),
             _DrawerTile(icon: Icons.color_lens_outlined, title: 'دليل أحكام التجويد', onTap: () {
               Navigator.pop(context);
               Navigator.push(context, MaterialPageRoute(builder: (_) => TajweedScreen(initialPage: _currentPage, readingTheme: _readingTheme, initialTab: 1)));
@@ -3706,7 +4235,9 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     final surah = surahForPage(_currentPage);
     final juz = juzForPage(_currentPage);
     final filter = _pageColorFilter();
-    final AyahItem? playingAyah = _isPlaying ? _playingAyahItem : null;
+    final AyahItem? playingAyah = _isPlaying
+        ? _playingAyahItem
+        : (_voiceTasmeeActive && !_hifzMaskMode ? _currentTasmeeTarget() : null);
 
     return PopScope(
       canPop: false,
@@ -3852,40 +4383,217 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                   ),
                 ),
 
-              // Hifz on-page masking controls
-              if (_hifzMaskMode)
+              // Offline Voice Tasmee' (Direct Reading + Hifz Masking) controls
+              if (_hifzMaskMode || _voiceTasmeeActive)
                 Positioned(
-                  left: 12,
-                  right: 12,
+                  left: 10,
+                  right: 10,
                   bottom: (_showBars && !_splitTafsirMode) ? 72 : 12,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                     decoration: BoxDecoration(
-                      color: const Color(0xF00B3B2E),
+                      color: const Color(0xF20B3B2E),
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: const Color(0xFFD4AF37)),
                     ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        TextButton.icon(
-                          onPressed: _revealNextHifzAyah,
-                          icon: const Icon(Icons.visibility, color: Color(0xFFE5C158), size: 18),
-                          label: const Text('الآية التالية', style: TextStyle(color: Colors.white, fontSize: 12)),
-                        ),
-                        TextButton.icon(
-                          onPressed: () => setState(() => _revealedAyahKeys.clear()),
-                          icon: const Icon(Icons.visibility_off, color: Colors.white70, size: 18),
-                          label: const Text('إخفاء الكل', style: TextStyle(color: Colors.white, fontSize: 12)),
-                        ),
-                        TextButton.icon(
-                          onPressed: () => setState(() {
-                            for (final a in _pageAyahs) {
-                              _revealedAyahKeys.add(_ayahKey(a.surah, a.ayah));
-                            }
-                          }),
-                          icon: const Icon(Icons.remove_red_eye_outlined, color: Colors.white70, size: 18),
-                          label: const Text('كشف الكل', style: TextStyle(color: Colors.white, fontSize: 12)),
+                        if (_tasmeeAlertText.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 5, left: 4, right: 4),
+                            child: Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xCC7B1F1F),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: const Color(0xFFFFAB91), width: 0.8),
+                              ),
+                              child: Text(
+                                _tasmeeAlertText,
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ),
+                        if (_tasmeeStatus.isNotEmpty || _tasmeeHintText.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6, left: 4, right: 4),
+                            child: Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: Colors.black26,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                _tasmeeHintText.isNotEmpty ? _tasmeeHintText : _tasmeeStatus,
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Color(0xFFFFE082), fontSize: 12.5, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ),
+                        Wrap(
+                          alignment: WrapAlignment.spaceAround,
+                          spacing: 2,
+                          runSpacing: 2,
+                          children: [
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                backgroundColor: _voiceTasmeeActive ? Colors.red.shade800 : const Color(0x33D4AF37),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                              onPressed: () => _toggleVoiceTasmee(),
+                              icon: Icon(
+                                _voiceTasmeeActive ? Icons.stop_circle_outlined : Icons.mic,
+                                color: _voiceTasmeeActive ? Colors.white : const Color(0xFFE5C158),
+                                size: 17,
+                              ),
+                              label: Text(
+                                _voiceTasmeeActive ? 'إيقاف التسميع' : 'تسميع صوتي',
+                                style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                backgroundColor: _tasmeeStrictMode ? const Color(0x33D4AF37) : Colors.transparent,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                              onPressed: () => setState(() => _tasmeeStrictMode = !_tasmeeStrictMode),
+                              icon: Icon(
+                                _tasmeeStrictMode ? Icons.verified_outlined : Icons.tune,
+                                color: _tasmeeStrictMode ? const Color(0xFFE5C158) : Colors.white70,
+                                size: 15,
+                              ),
+                              label: Text(
+                                _tasmeeStrictMode ? 'دقيق' : 'مرن',
+                                style: TextStyle(
+                                  color: _tasmeeStrictMode ? const Color(0xFFE5C158) : Colors.white70,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            if (_hifzMaskMode) ...[
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: _promptNextTasmeeWords,
+                                icon: const Icon(Icons.lightbulb_outline, color: Color(0xFFE5C158), size: 16),
+                                label: const Text('لقّني', style: TextStyle(color: Color(0xFFE5C158), fontSize: 11.5, fontWeight: FontWeight.bold)),
+                              ),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: _revealNextHifzAyah,
+                                icon: const Icon(Icons.visibility, color: Color(0xFFE5C158), size: 16),
+                                label: const Text('التالية', style: TextStyle(color: Colors.white, fontSize: 11.5)),
+                              ),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: () => setState(() {
+                                  _revealedAyahKeys.clear();
+                                  _tasmeeAlertText = '';
+                                  _tasmeeHintText = '';
+                                  _tasmeeHintWordCount = 0;
+                                }),
+                                icon: const Icon(Icons.visibility_off, color: Colors.white70, size: 16),
+                                label: const Text('إخفاء', style: TextStyle(color: Colors.white, fontSize: 11.5)),
+                              ),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: () => setState(() {
+                                  for (final a in _pageAyahs) {
+                                    _revealedAyahKeys.add(_ayahKey(a.surah, a.ayah));
+                                  }
+                                  _tasmeeAlertText = '';
+                                  _tasmeeHintText = '';
+                                }),
+                                icon: const Icon(Icons.remove_red_eye_outlined, color: Colors.white70, size: 16),
+                                label: const Text('كشف', style: TextStyle(color: Colors.white, fontSize: 11.5)),
+                              ),
+                            ] else ...[
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: () {
+                                  if (_tasmeeReadingIndex > 0) {
+                                    setState(() {
+                                      _tasmeeReadingIndex--;
+                                      _tasmeeAlertText = '';
+                                    });
+                                  }
+                                },
+                                icon: const Icon(Icons.skip_previous, color: Colors.white70, size: 16),
+                                label: const Text('السابقة', style: TextStyle(color: Colors.white, fontSize: 11.5)),
+                              ),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: () {
+                                  if (_tasmeeReadingIndex + 1 < _pageAyahs.length) {
+                                    setState(() {
+                                      _tasmeeReadingIndex++;
+                                      _tasmeeAlertText = '';
+                                    });
+                                  } else if (_currentPage < 604) {
+                                    _goToPage(_currentPage + 1);
+                                  }
+                                },
+                                icon: const Icon(Icons.skip_next, color: Color(0xFFE5C158), size: 16),
+                                label: const Text('التالية', style: TextStyle(color: Colors.white, fontSize: 11.5)),
+                              ),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: () {
+                                  setState(() {
+                                    _hifzMaskMode = true;
+                                    _mutashabihatMode = false;
+                                    _revealedAyahKeys.clear();
+                                    _tasmeeAlertText = '';
+                                  });
+                                  _storage.saveHifzMaskMode(true);
+                                },
+                                icon: const Icon(Icons.school, color: Color(0xFFE5C158), size: 15),
+                                label: const Text('إخفاء للحفظ', style: TextStyle(color: Colors.white, fontSize: 11.5)),
+                              ),
+                            ],
+                          ],
                         ),
                       ],
                     ),
@@ -4049,9 +4757,13 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                         IconButton(
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
-                          icon: const Icon(Icons.mic, color: Color(0xFFE5C158), size: 20),
-                          tooltip: 'بحث صوتي',
-                          onPressed: () => _openSearchSheet(startVoiceImmediately: true),
+                          icon: Icon(
+                            _voiceTasmeeActive ? Icons.stop_circle : Icons.mic,
+                            color: _voiceTasmeeActive ? Colors.redAccent : const Color(0xFFE5C158),
+                            size: 20,
+                          ),
+                          tooltip: _voiceTasmeeActive ? 'إيقاف التسميع الصوتي' : 'تسميع صوتي مباشر',
+                          onPressed: () => _toggleVoiceTasmee(),
                         ),
                         IconButton(
                           padding: EdgeInsets.zero,
@@ -4113,6 +4825,10 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                             setState(() {
                               _hifzMaskMode = !_hifzMaskMode;
                               if (_hifzMaskMode) _mutashabihatMode = false;
+                              if (!_hifzMaskMode && _voiceTasmeeActive) {
+                                _tasmeeReadingIndex = 0;
+                                _tasmeeAlertText = '';
+                              }
                               _revealedAyahKeys.clear();
                               _selectedAyah = null;
                             });
