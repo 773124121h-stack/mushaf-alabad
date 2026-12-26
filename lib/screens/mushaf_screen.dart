@@ -1197,7 +1197,6 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                       ),
                     ),
                     // شريط العنوان والإجراءات السريعة على الآية
-                    if (searchMode != 2)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
                       child: Row(
