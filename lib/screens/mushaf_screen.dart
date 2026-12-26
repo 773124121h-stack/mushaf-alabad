@@ -1618,15 +1618,15 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     bool listening = false;
     bool voiceInitStarted = false;
     String voiceStatus = 'اضغط الميكروفون وانطق اسم السورة أو اتلُ بداية الآية (يعمل دون نت عند توفر حزمة العربية)';
+    String q = '';
+    int searchMode = initialMode.clamp(0, 2); // 0=نص الآيات, 1=بالمعنى والتفسير, 2=الفهرس الموضوعي
+    QuranTopic? selectedTopic;
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) {
-        String q = '';
-        int searchMode = initialMode.clamp(0, 2); // 0=نص الآيات, 1=بالمعنى والتفسير, 2=الفهرس الموضوعي
-        QuranTopic? selectedTopic;
         return StatefulBuilder(builder: (ctx, setS) {
           Future<void> toggleVoice() async {
             if (listening) {
@@ -1780,9 +1780,11 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                           Expanded(
                             child: TextField(
                               controller: ctrl,
-                              autofocus: !startVoiceImmediately,
+                              autofocus: !startVoiceImmediately && initialMode == 0 && searchMode == 0 && q.isEmpty,
                               decoration: InputDecoration(
-                                hintText: 'ابحث بكتابة أو بنطق اسم السورة أو الآية...',
+                                hintText: searchMode == 1
+                                    ? 'ابحث بالمعنى أو الموضوع (الرزق، الصبر، بر الوالدين...)'
+                                    : 'ابحث بكتابة أو بنطق اسم السورة أو الآية...',
                                 prefixIcon: const Icon(Icons.search),
                                 suffixIcon: q.isNotEmpty
                                     ? IconButton(
@@ -1814,6 +1816,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                         ],
                       ),
                     ),
+                    if (searchMode != 2)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
                       child: Row(
