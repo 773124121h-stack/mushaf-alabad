@@ -68,13 +68,6 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
 
   bool _hifzMaskMode = false;
   final Set<String> _revealedAyahKeys = {};
-  final stt.SpeechToText _tasmeeSpeech = stt.SpeechToText();
-  bool _voiceTasmeeActive = false;
-  bool _tasmeeListening = false;
-  bool _tasmeeStrictMode = true;
-  int _tasmeeReadingIndex = 0;
-  String _tasmeeStatus = '';
-  String _tasmeeAlertText = '';
   String _tasmeeHintText = '';
   int _tasmeeHintWordCount = 0;
 
@@ -333,7 +326,6 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     WidgetsBinding.instance.removeObserver(this);
     _sleepTimer?.cancel();
     _completeSub?.cancel();
-    _tasmeeSpeech.stop();
     _audio.dispose();
     _scrollAudioDebounce?.cancel();
     _barsAutoHideTimer?.cancel();
@@ -416,8 +408,6 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       _currentPage = page;
       _selectedAyah = null;
       _revealedAyahKeys.clear();
-      _tasmeeReadingIndex = 0;
-      _tasmeeAlertText = '';
       _tasmeeHintText = '';
       _tasmeeHintWordCount = 0;
       _loadPageMeta(page);
@@ -435,13 +425,6 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     // إذا قلب المستخدم الصفحة يدوياً أثناء التلاوة -> ينتقل القارئ والتظليل تلقائياً لأول آية في الصفحة الجديدة
     if (_isPlaying && !wasProgrammatic && _pageAyahs.isNotEmpty) {
       _playFromAyahIndex(0);
-    }
-    if (_voiceTasmeeActive && _pageAyahs.isNotEmpty) {
-      _tasmeeSpeech.stop().then((_) {
-        Future.delayed(const Duration(milliseconds: 250), () {
-          if (mounted && _voiceTasmeeActive) _startTasmeeListenLoop();
-        });
-      });
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) PageImageService.instance.precacheAdjacentPages(context, page);
@@ -1608,301 +1591,17 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     return out.take(5).toList();
   }
 
-  AyahItem? _currentTasmeeTarget() {
-    if (_pageAyahs.isEmpty) return null;
-    if (_hifzMaskMode) {
-      for (final a in _pageAyahs) {
-        if (!_revealedAyahKeys.contains(_ayahKey(a.surah, a.ayah))) {
-          return a;
-        }
-      }
-      return null;
-    }
-    if (_tasmeeReadingIndex < 0 || _tasmeeReadingIndex >= _pageAyahs.length) {
-      return null;
-    }
-    return _pageAyahs[_tasmeeReadingIndex];
-  }
-
-  String _harakaName(String ch) {
-    switch (ch) {
-      case '\u064E': return 'فتحة';
-      case '\u064F': return 'ضمة';
-      case '\u0650': return 'كسرة';
-      case '\u0652': return 'سكون';
-      case '\u0651': return 'شدة';
-      case '\u064B': return 'تنوين فتح';
-      case '\u064C': return 'تنوين ضم';
-      case '\u064D': return 'تنوين كسر';
-      case '\u0670': return 'ألف مدية';
-      default: return '';
-    }
-  }
-
-  String _describeWordEndingHaraka(String vowelledWord) {
-    final diacritics = RegExp(r'[\u064B-\u0652\u0670]');
-    final matches = diacritics.allMatches(vowelledWord).toList();
-    if (matches.isEmpty) return 'راجع الضبط والتشكيل';
-    final lastIdx = matches.last.start;
-    final names = <String>[];
-    for (int i = matches.length - 1; i >= 0; i--) {
-      if (lastIdx - matches[i].start <= 1) {
-        final n = _harakaName(matches[i].group(0)!);
-        if (n.isNotEmpty && !names.contains(n)) names.insert(0, n);
-      } else {
-        break;
+  AyahItem? _currentHifzTarget() {
+    for (final a in _pageAyahs) {
+      if (!_revealedAyahKeys.contains(_ayahKey(a.surah, a.ayah))) {
+        return a;
       }
     }
-    if (names.isEmpty) return 'راجع الضبط والتشكيل';
-    return 'آخرها: ${names.join(' + ')}';
-  }
-
-  String _extractDiacriticsOnly(String word) {
-    return word.replaceAll(RegExp(r'[^\u064B-\u0652]'), '');
-  }
-
-  Future<void> _stopVoiceTasmee() async {
-    _voiceTasmeeActive = false;
-    _tasmeeListening = false;
-    try {
-      await _tasmeeSpeech.stop();
-    } catch (_) {}
-    if (mounted) {
-      setState(() {
-        _tasmeeStatus = '';
-        _tasmeeAlertText = '';
-        _tasmeeHintText = '';
-      });
-    }
-  }
-
-  Future<void> _startTasmeeListenLoop() async {
-    if (!mounted || !_voiceTasmeeActive) return;
-    final target = _currentTasmeeTarget();
-    if (target == null) {
-      if (!_hifzMaskMode && _currentPage < 604) {
-        _goToPage(_currentPage + 1);
-        return;
-      }
-      await _stopVoiceTasmee();
-      if (mounted) {
-        HapticFeedback.mediumImpact();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('أحسنت! أتممت تسميع صفحة $_currentPage بنجاح ✓')),
-        );
-      }
-      return;
-    }
-    setState(() {
-      _tasmeeListening = true;
-      final modeLabel = _hifzMaskMode ? 'تسميع الحفظ' : 'متابعة القراءة';
-      _tasmeeStatus = '$modeLabel • سورة ${surahNameByNumber(target.surah)} آية ${target.ayah}';
-    });
-    try {
-      await _tasmeeSpeech.listen(
-        localeId: 'ar_SA',
-        listenMode: stt.ListenMode.dictation,
-        partialResults: true,
-        onDevice: false,
-        onResult: (res) {
-          if (!mounted || !_voiceTasmeeActive) return;
-          final spoken = res.recognizedWords.trim();
-          if (spoken.isNotEmpty) {
-            _evaluateTasmeeSpeech(spoken);
-          }
-        },
-      );
-    } catch (_) {
-      if (mounted) setState(() => _tasmeeListening = false);
-    }
-  }
-
-  void _evaluateTasmeeSpeech(String spoken) {
-    final target = _currentTasmeeTarget();
-    if (target == null) return;
-
-    final rawTargetWords = target.text
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((w) => QuranDataService.normalizeArabic(w).length >= 2)
-        .toList();
-    final normTargetWords = rawTargetWords
-        .map((w) => QuranDataService.normalizeArabic(w))
-        .toList();
-
-    final rawSpokenWords = spoken
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((w) => QuranDataService.normalizeArabic(w).length >= 2)
-        .toList();
-    final normSpokenWords = rawSpokenWords
-        .map((w) => QuranDataService.normalizeArabic(w))
-        .toList();
-
-    if (normTargetWords.isEmpty || normSpokenWords.isEmpty) return;
-
-    final diacriticRegex = RegExp(r'[\u064B-\u0652]');
-    int hits = 0;
-    int lastMatchedTargetIdx = -1;
-    String? firstMissedRaw;
-    String? tashkeelMismatchMsg;
-
-    for (int ti = 0; ti < normTargetWords.length; ti++) {
-      final tw = normTargetWords[ti];
-      final rawTw = rawTargetWords[ti];
-      int foundSpokenIdx = -1;
-
-      for (int si = 0; si < normSpokenWords.length; si++) {
-        final sw = normSpokenWords[si];
-        final exactMatch = (sw == tw);
-        final looseMatch = !_tasmeeStrictMode &&
-            ((sw.length >= 3 && tw.contains(sw)) || (tw.length >= 3 && sw.contains(tw)));
-        if (exactMatch || looseMatch) {
-          foundSpokenIdx = si;
-          break;
-        }
-      }
-
-      if (foundSpokenIdx != -1) {
-        final rawSw = rawSpokenWords[foundSpokenIdx];
-        // If recognizer returned explicit Arabic diacritics, verify Tashkeel strictly
-        if (_tasmeeStrictMode && diacriticRegex.hasMatch(rawSw)) {
-          final expD = _extractDiacriticsOnly(rawTw);
-          final gotD = _extractDiacriticsOnly(rawSw);
-          if (expD.isNotEmpty && gotD.isNotEmpty && expD != gotD) {
-            tashkeelMismatchMsg ??= '⚠ انتبه للتشكيل في «$rawTw» (${_describeWordEndingHaraka(rawTw)})';
-            continue;
-          }
-        }
-        hits++;
-        lastMatchedTargetIdx = ti;
-      } else {
-        firstMissedRaw ??= rawTw;
-      }
-    }
-
-    final ratio = hits / normTargetWords.length;
-    final bool passed;
-    if (_tasmeeStrictMode) {
-      passed = tashkeelMismatchMsg == null &&
-          (normTargetWords.length <= 3
-              ? hits >= normTargetWords.length
-              : ratio >= 0.78);
-    } else {
-      passed = normTargetWords.length <= 2
-          ? hits >= normTargetWords.length
-          : (ratio >= 0.56 || (normTargetWords.length <= 4 && hits >= 2));
-    }
-
-    if (passed) {
-      HapticFeedback.lightImpact();
-      setState(() {
-        if (_hifzMaskMode) {
-          _revealedAyahKeys.add(_ayahKey(target.surah, target.ayah));
-        } else {
-          _tasmeeReadingIndex++;
-        }
-        _tasmeeAlertText = '';
-        _tasmeeHintText = '';
-        _tasmeeHintWordCount = 0;
-        _tasmeeStatus = '✓ ممتاز! سورة ${surahNameByNumber(target.surah)} آية ${target.ayah}';
-      });
-      final nextTarget = _currentTasmeeTarget();
-      if (nextTarget == null) {
-        if (!_hifzMaskMode && _currentPage < 604) {
-          _tasmeeSpeech.stop().then((_) {
-            Future.delayed(const Duration(milliseconds: 300), () {
-              if (mounted && _voiceTasmeeActive) _goToPage(_currentPage + 1);
-            });
-          });
-        } else {
-          _stopVoiceTasmee();
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('ما شاء الله! أتممت تسميع صفحة $_currentPage بالكامل ✓')),
-          );
-        }
-      } else {
-        _tasmeeSpeech.stop().then((_) {
-          Future.delayed(const Duration(milliseconds: 220), () {
-            if (mounted && _voiceTasmeeActive) _startTasmeeListenLoop();
-          });
-        });
-      }
-    } else {
-      String alert = tashkeelMismatchMsg ?? '';
-      // If user already read past a skipped/mispronounced word, flag it with its full Tashkeel
-      if (alert.isEmpty && firstMissedRaw != null && lastMatchedTargetIdx >= 0) {
-        final missedIdx = rawTargetWords.indexOf(firstMissedRaw);
-        if (missedIdx < lastMatchedTargetIdx) {
-          alert = '⚠ راجع كلمة «$firstMissedRaw» (${_describeWordEndingHaraka(firstMissedRaw)})';
-        }
-      }
-      setState(() {
-        _tasmeeAlertText = alert;
-        _tasmeeStatus = 'سمعت: «$spoken»';
-      });
-    }
-  }
-
-  Future<void> _toggleVoiceTasmee({bool? forceHifzMask}) async {
-    if (_voiceTasmeeActive) {
-      await _stopVoiceTasmee();
-      return;
-    }
-    if (_isPlaying) {
-      await _togglePlayPage();
-    }
-    final ok = await _tasmeeSpeech.initialize(
-      onStatus: (st) {
-        if ((st == 'done' || st == 'notListening') && mounted && _voiceTasmeeActive) {
-          Future.delayed(const Duration(milliseconds: 350), () {
-            if (mounted && _voiceTasmeeActive && !_tasmeeSpeech.isListening) {
-              _startTasmeeListenLoop();
-            }
-          });
-        }
-      },
-      onError: (_) {
-        if (mounted && _voiceTasmeeActive) {
-          setState(() {
-            _tasmeeListening = false;
-            _tasmeeStatus = 'توقف الميكروفون مؤقتاً — اضغط «تسميع صوتي» للمتابعة';
-          });
-        }
-      },
-    );
-    if (!ok) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تعذر تشغيل التسميع الصوتي — تأكد من إذن الميكروفون')),
-        );
-      }
-      return;
-    }
-    final nextHifz = forceHifzMask ?? _hifzMaskMode;
-    int startIdx = 0;
-    if (!nextHifz && _selectedAyah != null) {
-      final selIdx = _pageAyahs.indexWhere(
-        (a) => a.surah == _selectedAyah!.surah && a.ayah == _selectedAyah!.ayah,
-      );
-      if (selIdx >= 0) startIdx = selIdx;
-    }
-    setState(() {
-      _hifzMaskMode = nextHifz;
-      if (nextHifz) _mutashabihatMode = false;
-      _voiceTasmeeActive = true;
-      _tasmeeReadingIndex = startIdx;
-      _tasmeeAlertText = '';
-      _tasmeeHintText = '';
-      _tasmeeHintWordCount = 0;
-      _selectedAyah = null;
-    });
-    _storage.saveHifzMaskMode(nextHifz);
-    await _startTasmeeListenLoop();
+    return null;
   }
 
   void _promptNextTasmeeWords() {
-    final target = _currentTasmeeTarget();
+    final target = _currentHifzTarget();
     if (target == null) return;
     final words = target.text.trim().split(RegExp(r'\s+'));
     if (words.isEmpty) return;
@@ -2795,8 +2494,6 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
             _DrawerTile(icon: Icons.search, title: 'بحث في نصوص الآيات', onTap: () { Navigator.pop(context); _openSearchSheet(); }),
             _DrawerTile(icon: Icons.mic, title: 'البحث الصوتي (سورة أو آية)', onTap: () { Navigator.pop(context); _openSearchSheet(startVoiceImmediately: true); }),
             _DrawerTile(icon: Icons.auto_awesome_outlined, title: 'البحث الموضوعي وبالمعنى (دون نت)', onTap: () { Navigator.pop(context); _openSearchSheet(initialMode: 2); }),
-            _DrawerTile(icon: Icons.hearing_outlined, title: 'التسميع الصوتي المباشر (أثناء القراءة)', onTap: () { Navigator.pop(context); _toggleVoiceTasmee(forceHifzMask: false); }),
-            _DrawerTile(icon: Icons.record_voice_over_outlined, title: 'التسميع الصوتي للحفظ (مع إخفاء الآيات)', onTap: () { Navigator.pop(context); _toggleVoiceTasmee(forceHifzMask: true); }),
             _DrawerTile(icon: Icons.color_lens_outlined, title: 'دليل أحكام التجويد', onTap: () {
               Navigator.pop(context);
               Navigator.push(context, MaterialPageRoute(builder: (_) => TajweedScreen(initialPage: _currentPage, readingTheme: _readingTheme, initialTab: 1)));
@@ -4234,9 +3931,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     final surah = surahForPage(_currentPage);
     final juz = juzForPage(_currentPage);
     final filter = _pageColorFilter();
-    final AyahItem? playingAyah = _isPlaying
-        ? _playingAyahItem
-        : (_voiceTasmeeActive && !_hifzMaskMode ? _currentTasmeeTarget() : null);
+    final AyahItem? playingAyah = _isPlaying ? _playingAyahItem : null;
 
     return PopScope(
       canPop: false,
@@ -4382,8 +4077,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                   ),
                 ),
 
-              // Offline Voice Tasmee' (Direct Reading + Hifz Masking) controls
-              if (_hifzMaskMode || _voiceTasmeeActive)
+              // Hifz on-page masking controls (with manual «لقّني» hint)
+              if (_hifzMaskMode)
                 Positioned(
                   left: 10,
                   right: 10,
@@ -4398,27 +4093,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (_tasmeeAlertText.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 5, left: 4, right: 4),
-                            child: Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: const Color(0xCC7B1F1F),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: const Color(0xFFFFAB91), width: 0.8),
-                              ),
-                              child: Text(
-                                _tasmeeAlertText,
-                                textAlign: TextAlign.center,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ),
-                        if (_tasmeeStatus.isNotEmpty || _tasmeeHintText.isNotEmpty)
+                        if (_tasmeeHintText.isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 6, left: 4, right: 4),
                             child: Container(
@@ -4429,7 +4104,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: Text(
-                                _tasmeeHintText.isNotEmpty ? _tasmeeHintText : _tasmeeStatus,
+                                _tasmeeHintText,
                                 textAlign: TextAlign.center,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
@@ -4437,161 +4112,65 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                               ),
                             ),
                           ),
-                        Wrap(
-                          alignment: WrapAlignment.spaceAround,
-                          spacing: 2,
-                          runSpacing: 2,
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceAround,
                           children: [
                             TextButton.icon(
                               style: TextButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                                 minimumSize: Size.zero,
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                backgroundColor: _voiceTasmeeActive ? Colors.red.shade800 : const Color(0x33D4AF37),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                               ),
-                              onPressed: () => _toggleVoiceTasmee(),
-                              icon: Icon(
-                                _voiceTasmeeActive ? Icons.stop_circle_outlined : Icons.mic,
-                                color: _voiceTasmeeActive ? Colors.white : const Color(0xFFE5C158),
-                                size: 17,
-                              ),
-                              label: Text(
-                                _voiceTasmeeActive ? 'إيقاف التسميع' : 'تسميع صوتي',
-                                style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
-                              ),
+                              onPressed: _promptNextTasmeeWords,
+                              icon: const Icon(Icons.lightbulb_outline, color: Color(0xFFE5C158), size: 17),
+                              label: const Text('لقّني', style: TextStyle(color: Color(0xFFE5C158), fontSize: 12, fontWeight: FontWeight.bold)),
                             ),
                             TextButton.icon(
                               style: TextButton.styleFrom(
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                                 minimumSize: Size.zero,
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                backgroundColor: _tasmeeStrictMode ? const Color(0x33D4AF37) : Colors.transparent,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                               ),
-                              onPressed: () => setState(() => _tasmeeStrictMode = !_tasmeeStrictMode),
-                              icon: Icon(
-                                _tasmeeStrictMode ? Icons.verified_outlined : Icons.tune,
-                                color: _tasmeeStrictMode ? const Color(0xFFE5C158) : Colors.white70,
-                                size: 15,
-                              ),
-                              label: Text(
-                                _tasmeeStrictMode ? 'دقيق' : 'مرن',
-                                style: TextStyle(
-                                  color: _tasmeeStrictMode ? const Color(0xFFE5C158) : Colors.white70,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            if (_hifzMaskMode) ...[
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                onPressed: _promptNextTasmeeWords,
-                                icon: const Icon(Icons.lightbulb_outline, color: Color(0xFFE5C158), size: 16),
-                                label: const Text('لقّني', style: TextStyle(color: Color(0xFFE5C158), fontSize: 11.5, fontWeight: FontWeight.bold)),
-                              ),
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                onPressed: _revealNextHifzAyah,
-                                icon: const Icon(Icons.visibility, color: Color(0xFFE5C158), size: 16),
-                                label: const Text('التالية', style: TextStyle(color: Colors.white, fontSize: 11.5)),
-                              ),
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                onPressed: () => setState(() {
-                                  _revealedAyahKeys.clear();
-                                  _tasmeeAlertText = '';
+                              onPressed: () {
+                                setState(() {
                                   _tasmeeHintText = '';
                                   _tasmeeHintWordCount = 0;
-                                }),
-                                icon: const Icon(Icons.visibility_off, color: Colors.white70, size: 16),
-                                label: const Text('إخفاء', style: TextStyle(color: Colors.white, fontSize: 11.5)),
+                                });
+                                _revealNextHifzAyah();
+                              },
+                              icon: const Icon(Icons.visibility, color: Color(0xFFE5C158), size: 17),
+                              label: const Text('التالية', style: TextStyle(color: Colors.white, fontSize: 12)),
+                            ),
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                onPressed: () => setState(() {
-                                  for (final a in _pageAyahs) {
-                                    _revealedAyahKeys.add(_ayahKey(a.surah, a.ayah));
-                                  }
-                                  _tasmeeAlertText = '';
-                                  _tasmeeHintText = '';
-                                }),
-                                icon: const Icon(Icons.remove_red_eye_outlined, color: Colors.white70, size: 16),
-                                label: const Text('كشف', style: TextStyle(color: Colors.white, fontSize: 11.5)),
+                              onPressed: () => setState(() {
+                                _revealedAyahKeys.clear();
+                                _tasmeeHintText = '';
+                                _tasmeeHintWordCount = 0;
+                              }),
+                              icon: const Icon(Icons.visibility_off, color: Colors.white70, size: 17),
+                              label: const Text('إخفاء', style: TextStyle(color: Colors.white, fontSize: 12)),
+                            ),
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
-                            ] else ...[
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                onPressed: () {
-                                  if (_tasmeeReadingIndex > 0) {
-                                    setState(() {
-                                      _tasmeeReadingIndex--;
-                                      _tasmeeAlertText = '';
-                                    });
-                                  }
-                                },
-                                icon: const Icon(Icons.skip_previous, color: Colors.white70, size: 16),
-                                label: const Text('السابقة', style: TextStyle(color: Colors.white, fontSize: 11.5)),
-                              ),
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                onPressed: () {
-                                  if (_tasmeeReadingIndex + 1 < _pageAyahs.length) {
-                                    setState(() {
-                                      _tasmeeReadingIndex++;
-                                      _tasmeeAlertText = '';
-                                    });
-                                  } else if (_currentPage < 604) {
-                                    _goToPage(_currentPage + 1);
-                                  }
-                                },
-                                icon: const Icon(Icons.skip_next, color: Color(0xFFE5C158), size: 16),
-                                label: const Text('التالية', style: TextStyle(color: Colors.white, fontSize: 11.5)),
-                              ),
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                onPressed: () {
-                                  setState(() {
-                                    _hifzMaskMode = true;
-                                    _mutashabihatMode = false;
-                                    _revealedAyahKeys.clear();
-                                    _tasmeeAlertText = '';
-                                  });
-                                  _storage.saveHifzMaskMode(true);
-                                },
-                                icon: const Icon(Icons.school, color: Color(0xFFE5C158), size: 15),
-                                label: const Text('إخفاء للحفظ', style: TextStyle(color: Colors.white, fontSize: 11.5)),
-                              ),
-                            ],
+                              onPressed: () => setState(() {
+                                for (final a in _pageAyahs) {
+                                  _revealedAyahKeys.add(_ayahKey(a.surah, a.ayah));
+                                }
+                                _tasmeeHintText = '';
+                                _tasmeeHintWordCount = 0;
+                              }),
+                              icon: const Icon(Icons.remove_red_eye_outlined, color: Colors.white70, size: 17),
+                              label: const Text('كشف', style: TextStyle(color: Colors.white, fontSize: 12)),
+                            ),
                           ],
                         ),
                       ],
@@ -4756,13 +4335,9 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                         IconButton(
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
-                          icon: Icon(
-                            _voiceTasmeeActive ? Icons.stop_circle : Icons.mic,
-                            color: _voiceTasmeeActive ? Colors.redAccent : const Color(0xFFE5C158),
-                            size: 20,
-                          ),
-                          tooltip: _voiceTasmeeActive ? 'إيقاف التسميع الصوتي' : 'تسميع صوتي مباشر',
-                          onPressed: () => _toggleVoiceTasmee(),
+                          icon: const Icon(Icons.mic, color: Color(0xFFE5C158), size: 20),
+                          tooltip: 'بحث صوتي',
+                          onPressed: () => _openSearchSheet(startVoiceImmediately: true),
                         ),
                         IconButton(
                           padding: EdgeInsets.zero,
@@ -4824,10 +4399,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                             setState(() {
                               _hifzMaskMode = !_hifzMaskMode;
                               if (_hifzMaskMode) _mutashabihatMode = false;
-                              if (!_hifzMaskMode && _voiceTasmeeActive) {
-                                _tasmeeReadingIndex = 0;
-                                _tasmeeAlertText = '';
-                              }
+                              _tasmeeHintText = '';
+                              _tasmeeHintWordCount = 0;
                               _revealedAyahKeys.clear();
                               _selectedAyah = null;
                             });
