@@ -19,6 +19,7 @@ class KhatmahScreen extends StatefulWidget {
 class _KhatmahScreenState extends State<KhatmahScreen> {
   final StorageService _storage = StorageService();
   List<KhatmahPlan> _plans = [];
+  int _readingStreak = 0;
   bool _loading = true;
 
   @override
@@ -29,11 +30,20 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
 
   Future<void> _loadPlans() async {
     final items = await _storage.getKhatmahPlans();
+    final streak = await _storage.getReadingStreak();
     if (!mounted) return;
     setState(() {
       _plans = items;
+      _readingStreak = streak;
       _loading = false;
     });
+  }
+
+  String _expectedFinishDate(KhatmahPlan plan) {
+    if (plan.isCompleted) return 'مكتملة بحمد الله ✓';
+    final daysLeft = (plan.remainingPages / plan.pagesPerDay).ceil();
+    final dt = DateTime.now().add(Duration(days: daysLeft));
+    return '${dt.year}/${dt.month.toString().padLeft(2, '0')}/${dt.day.toString().padLeft(2, '0')} (بعد $daysLeft يوم)';
   }
 
   Future<void> _savePlans() async {

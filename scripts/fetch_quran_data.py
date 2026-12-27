@@ -106,3 +106,25 @@ def bundle_mosahaf_book(folder, slug, out_path, label):
 
 bundle_mosahaf_book("gharib", "quranpedia-tafsir-2013", "assets/data/builtin_gharib.json", "Al-Siraj fi Bayan Gharib Al-Quran")
 bundle_mosahaf_book("irab", "al-i-rab-al-muyassar", "assets/data/builtin_irab.json", "Al-Irab Al-Muyassar")
+
+def build_builtin_tajweed(out_dir):
+    out_path = os.path.join(out_dir, "builtin_tajweed.json")
+    if os.path.exists(out_path) and os.path.getsize(out_path) > 500_000:
+        print("builtin_tajweed.json already exists, skipping.")
+        return
+    print("Fetching full official quran-tajweed for 100% offline bundling...")
+    url = "https://api.alquran.cloud/v1/quran/quran-tajweed"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=75) as r:
+        raw = json.loads(r.read().decode("utf-8"))
+    surahs = raw["data"]["surahs"]
+    tmap = {}
+    for s in surahs:
+        snum = s["number"]
+        for a in s["ayahs"]:
+            tmap[f"{snum}:{a['numberInSurah']}"] = a["text"]
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(tmap, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"Saved {out_path} ({len(tmap)} ayahs, {os.path.getsize(out_path)/1024:.1f} KB)")
+
+build_builtin_tajweed("assets/data")

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -224,7 +225,21 @@ class TajweedService {
     return File('${d.path}/quran_tajweed_full.json');
   }
 
+  Future<bool> _ensureBundledLoaded() async {
+    if (_memFullTajweed != null && _memFullTajweed!.isNotEmpty) return true;
+    try {
+      final raw = await rootBundle.loadString('assets/data/builtin_tajweed.json');
+      if (raw.isNotEmpty) {
+        final dec = json.decode(raw) as Map<String, dynamic>;
+        _memFullTajweed = dec.map((k, v) => MapEntry(k, v.toString()));
+        return _memFullTajweed!.isNotEmpty;
+      }
+    } catch (_) {}
+    return false;
+  }
+
   Future<bool> isFullTajweedDownloaded() async {
+    if (await _ensureBundledLoaded()) return true;
     if (kIsWeb) return _memFullTajweed != null;
     return (await _fullFile()).exists();
   }
@@ -250,7 +265,7 @@ class TajweedService {
   }
 
   Future<Map<String, String>> loadPageTajweed(int page) async {
-    if (_memFullTajweed != null) return _memFullTajweed!;
+    if (await _ensureBundledLoaded()) return _memFullTajweed!;
     if (kIsWeb) {
       try {
         final resp = await http

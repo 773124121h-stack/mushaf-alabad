@@ -322,4 +322,55 @@ class StorageService {
     await (await SharedPreferences.getInstance())
         .setString(_kKhatmahPlans, json.encode(items.map((e) => e.toJson()).toList()));
   }
+
+  // --- إعدادات تذكير الورد اليومي، آية اليوم، وسجل القراءة المتتالي (V4.7.0) ---
+  static const _kWirdEnabled = 'wird_reminder_enabled';
+  static const _kWirdHour = 'wird_reminder_hour';
+  static const _kWirdMinute = 'wird_reminder_minute';
+  static const _kFridayKahf = 'friday_kahf_reminder';
+  static const _kLastWirdDismiss = 'last_wird_dismiss_date';
+  static const _kDailyAyahOnOpen = 'show_daily_ayah_on_open';
+  static const _kLastDailyAyahDate = 'last_daily_ayah_shown_date';
+  static const _kStreakDays = 'reading_streak_days';
+  static const _kStreakLastDate = 'reading_streak_last_date';
+
+  Future<bool> getWirdReminderEnabled() async => (await SharedPreferences.getInstance()).getBool(_kWirdEnabled) ?? false;
+  Future<void> saveWirdReminderEnabled(bool v) async => (await SharedPreferences.getInstance()).setBool(_kWirdEnabled, v);
+
+  Future<int> getWirdReminderHour() async => (await SharedPreferences.getInstance()).getInt(_kWirdHour) ?? 20;
+  Future<int> getWirdReminderMinute() async => (await SharedPreferences.getInstance()).getInt(_kWirdMinute) ?? 0;
+  Future<void> saveWirdReminderTime(int h, int m) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt(_kWirdHour, h);
+    await p.setInt(_kWirdMinute, m);
+  }
+
+  Future<bool> getFridayKahfReminder() async => (await SharedPreferences.getInstance()).getBool(_kFridayKahf) ?? true;
+  Future<void> saveFridayKahfReminder(bool v) async => (await SharedPreferences.getInstance()).setBool(_kFridayKahf, v);
+
+  Future<String> getLastWirdDismissDate() async => (await SharedPreferences.getInstance()).getString(_kLastWirdDismiss) ?? '';
+  Future<void> saveLastWirdDismissDate(String d) async => (await SharedPreferences.getInstance()).setString(_kLastWirdDismiss, d);
+
+  Future<bool> getShowDailyAyahOnOpen() async => (await SharedPreferences.getInstance()).getBool(_kDailyAyahOnOpen) ?? false;
+  Future<void> saveShowDailyAyahOnOpen(bool v) async => (await SharedPreferences.getInstance()).setBool(_kDailyAyahOnOpen, v);
+
+  Future<String> getLastDailyAyahShownDate() async => (await SharedPreferences.getInstance()).getString(_kLastDailyAyahDate) ?? '';
+  Future<void> saveLastDailyAyahShownDate(String d) async => (await SharedPreferences.getInstance()).setString(_kLastDailyAyahDate, d);
+
+  Future<int> getReadingStreak() async => (await SharedPreferences.getInstance()).getInt(_kStreakDays) ?? 0;
+
+  Future<int> recordTodayReading() async {
+    final p = await SharedPreferences.getInstance();
+    final now = DateTime.now();
+    final today = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final last = p.getString(_kStreakLastDate) ?? '';
+    int streak = p.getInt(_kStreakDays) ?? 0;
+    if (last == today) return streak;
+    final yest = now.subtract(const Duration(days: 1));
+    final yestStr = '${yest.year}-${yest.month.toString().padLeft(2, '0')}-${yest.day.toString().padLeft(2, '0')}';
+    streak = (last == yestStr) ? (streak + 1) : 1;
+    await p.setInt(_kStreakDays, streak);
+    await p.setString(_kStreakLastDate, today);
+    return streak;
+  }
 }

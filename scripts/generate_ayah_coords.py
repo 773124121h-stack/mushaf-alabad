@@ -60,38 +60,35 @@ def find_inner_box(arr, page_num):
 
 
 def find_outer_box(arr, page_num, inner_box):
-    """Detect the exact outer edge of Mushaf Al-Abad's ornamental frame (eliminates outer white margins)."""
+    """Detect the exact outer edge of Mushaf Al-Abad's ornamental frame on all 4 sides (zero white margin/footer)."""
     h, w, _ = arr.shape
     ix1, iy1, ix2, iy2 = inner_box
+    gray = arr.mean(axis=2)
+    ink = gray < 190
     if page_num in (1, 2):
-        # Keep full decorative opening page frame cleanly
-        gray = arr.mean(axis=2)
-        dark = gray < 190
-        cols = np.where(dark[int(h * 0.12):int(h * 0.88), :].mean(axis=0) > 0.08)[0]
-        rows = np.where(dark[:, int(w * 0.12):int(w * 0.88)].mean(axis=1) > 0.08)[0]
+        # Opening pages (Al-Fatihah & Al-Baqarah): threshold > 0.35 excludes bottom page number (٢) & catchword
+        col_dens = ink[int(h * 0.15):int(h * 0.85), :].mean(axis=0)
+        row_dens = ink[:, int(w * 0.15):int(w * 0.85)].mean(axis=1)
+        cols = np.where(col_dens > 0.35)[0]
+        rows = np.where(row_dens > 0.35)[0]
         if len(cols) and len(rows):
             return max(0, int(cols[0])), max(0, int(rows[0])), min(w, int(cols[-1]) + 1), min(h, int(rows[-1]) + 1)
-        return int(w * 0.08), int(h * 0.08), int(w * 0.92), int(h * 0.92)
+        return int(w * 0.058), int(h * 0.044), int(w * 0.896), int(h * 0.910)
 
-    # Detect the EXACT outer black line of Mushaf Al-Abad's ornamental frame on all 4 sides
-    # so every page's left & right vertical frame columns align in a laser-straight line with zero white sliver!
-    sub = arr.astype(np.int16)
-    r, g, b = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
-    gray = (r + g + b) / 3.0
-    gold = (r > 95) & (g > 90) & (((r + g) // 2 - b) > 26)
-    dark = (gray < 180) & (~gold)
-    mid_col = dark[int(h * 0.22):int(h * 0.78), :].mean(axis=0)
-    mid_row = dark[:, int(w * 0.24):int(w * 0.76)].mean(axis=1)
+    # Regular pages (3..604): detect outer ornamental border directly in outer bands so pages like 499 & 501
+    # never fall back to ix1 - 0.048 and never show any left/right/bottom white margin!
+    col_dens = ink[int(h * 0.25):int(h * 0.75), :].mean(axis=0)
+    row_dens = ink[:, int(w * 0.25):int(w * 0.75)].mean(axis=1)
 
-    l_outer = np.where(mid_col[int(w * 0.04):max(int(w * 0.04) + 1, ix1 - 10)] > 0.45)[0]
-    r_outer = np.where(mid_col[min(w - 1, ix2 + 10):int(w * 0.96)] > 0.45)[0]
-    t_outer = np.where(mid_row[int(h * 0.03):max(int(h * 0.03) + 1, iy1 - 10)] > 0.45)[0]
-    b_outer = np.where(mid_row[min(h - 1, iy2 + 10):int(h * 0.97)] > 0.45)[0]
+    l_cands = np.where(col_dens[int(w * 0.04):int(w * 0.25)] > 0.35)[0]
+    r_cands = np.where(col_dens[int(w * 0.75):int(w * 0.96)] > 0.35)[0]
+    t_cands = np.where(row_dens[int(h * 0.03):int(h * 0.20)] > 0.35)[0]
+    b_cands = np.where(row_dens[int(h * 0.80):int(h * 0.97)] > 0.35)[0]
 
-    ox1 = (int(w * 0.04) + int(l_outer[0])) if len(l_outer) else max(0, ix1 - int(round(w * 0.048)))
-    ox2 = (min(w - 1, ix2 + 10) + int(r_outer[-1]) + 1) if len(r_outer) else min(w, ix2 + int(round(w * 0.048)))
-    oy1 = (int(h * 0.03) + int(t_outer[0])) if len(t_outer) else max(0, iy1 - int(round(h * 0.036)))
-    oy2 = (min(h - 1, iy2 + 10) + int(b_outer[-1]) + 1) if len(b_outer) else min(h, iy2 + int(round(h * 0.036)))
+    ox1 = (int(w * 0.04) + int(l_cands[0])) if len(l_cands) else max(0, ix1 - int(round(w * 0.048)))
+    ox2 = (int(w * 0.75) + int(r_cands[-1]) + 1) if len(r_cands) else min(w, ix2 + int(round(w * 0.048)))
+    oy1 = (int(h * 0.03) + int(t_cands[0])) if len(t_cands) else max(0, iy1 - int(round(h * 0.036)))
+    oy2 = (int(h * 0.80) + int(b_cands[-1]) + 1) if len(b_cands) else min(h, iy2 + int(round(h * 0.036)))
     return ox1, oy1, ox2, oy2
 
 

@@ -186,3 +186,124 @@ class _ExtraPageTileState extends State<_ExtraPageTile> {
     );
   }
 }
+
+/// بطاقة ملحق مخطوط تُعرض مباشرة بعد سورة الناس داخل قارئ المصحف بنفس التناسق (دون احتسابها كصفحة من 604)
+class HandwrittenExtraPageCard extends StatefulWidget {
+  final String fileName;
+  final String title;
+  final ColorFilter? filter;
+  final bool continuous;
+  final double? continuousHeight;
+  final VoidCallback? onTap;
+
+  const HandwrittenExtraPageCard({
+    super.key,
+    required this.fileName,
+    required this.title,
+    required this.filter,
+    required this.continuous,
+    this.continuousHeight,
+    this.onTap,
+  });
+
+  @override
+  State<HandwrittenExtraPageCard> createState() => _HandwrittenExtraPageCardState();
+}
+
+class _HandwrittenExtraPageCardState extends State<HandwrittenExtraPageCard> {
+  int _retryTick = 0;
+
+  static const _cdnBase = 'https://cdn.jsdelivr.net/gh/773124121h-stack/mushaf-alabad@main/assets/extras';
+  static const _rawBase = 'https://raw.githubusercontent.com/773124121h-stack/mushaf-alabad/main/assets/extras';
+
+  Future<ImageProvider?> _resolve() async {
+    if (kIsWeb) return NetworkImage('$_cdnBase/${widget.fileName}');
+    final assetPath = 'assets/extras/${widget.fileName}';
+    try {
+      await rootBundle.load(assetPath);
+      return AssetImage(assetPath);
+    } catch (_) {}
+
+    final dir = await getApplicationDocumentsDirectory();
+    final cacheDir = Directory('${dir.path}/extras_cache');
+    if (!await cacheDir.exists()) await cacheDir.create(recursive: true);
+    final f = File('${cacheDir.path}/${widget.fileName}');
+    if (await f.exists()) return FileImage(f);
+
+    for (final base in [_cdnBase, _rawBase]) {
+      try {
+        final resp = await http.get(Uri.parse('$base/${widget.fileName}')).timeout(const Duration(seconds: 20));
+        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+          await f.writeAsBytes(resp.bodyBytes);
+          return FileImage(f);
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screenW = MediaQuery.of(context).size.width;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: widget.onTap,
+      child: FutureBuilder<ImageProvider?>(
+        key: ValueKey('appendix_${widget.fileName}_$_retryTick'),
+        future: _resolve(),
+        builder: (_, snap) {
+          if (snap.connectionState == ConnectionState.waiting) {
+            return SizedBox(
+              width: screenW,
+              height: widget.continuous ? (widget.continuousHeight ?? 520) : double.infinity,
+              child: const Center(child: CircularProgressIndicator(color: Color(0xFF0B3B2E))),
+            );
+          }
+          final prov = snap.data;
+          if (prov == null) {
+            return SizedBox(
+              width: screenW,
+              height: widget.continuous ? (widget.continuousHeight ?? 520) : double.infinity,
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(widget.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                    const SizedBox(height: 8),
+                    const Text('تعذر تحميل صفحة الملحق — تأكد من الاتصال ثم أعد المحاولة', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 13)),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () => setState(() => _retryTick++),
+                      icon: const Icon(Icons.refresh, size: 18),
+                      label: const Text('إعادة المحاولة'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+          Widget img = Image(image: prov, fit: BoxFit.fill, gaplessPlayback: true, filterQuality: FilterQuality.medium);
+          if (widget.filter != null) img = ColorFiltered(colorFilter: widget.filter!, child: img);
+          final cropped = ClipRect(
+            child: Align(
+              alignment: const Alignment(0.0, 0.02),
+              widthFactor: 0.785,
+              heightFactor: 0.875,
+              child: SizedBox(width: 1000, height: 1400, child: img),
+            ),
+          );
+          if (widget.continuous) {
+            return SizedBox(
+              width: screenW,
+              height: widget.continuousHeight ?? screenW * 1.4,
+              child: FittedBox(fit: BoxFit.fill, child: cropped),
+            );
+          }
+          return SizedBox.expand(
+            child: FittedBox(fit: BoxFit.fill, child: cropped),
+          );
+        },
+      ),
+    );
+  }
+}
