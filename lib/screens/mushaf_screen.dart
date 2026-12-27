@@ -44,7 +44,9 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   double _brightness = 1.0; // 0.3 .. 1.0
   bool _splitTafsirMode = false; // الشاشة المقسومة (المصحف فوق والتفسير تحت)
   String _scrollMode = 'horizontal'; // horizontal, vertical_page, vertical_continuous
-  bool _showSideRibbon = true; // الشريطة الحمراء للوجه الأيمن/الأيسر
+  bool _showSideRibbon = true;
+  bool _landscapeReading = false;
+  bool _hideStatusBar = false; // الشريطة الحمراء للوجه الأيمن/الأيسر
   bool _usePlainEdition = false; // التبديل بين مصحف العابد بدون رسم (افتراضي) وبالرسم
   Timer? _barsAutoHideTimer;
   final ScrollController _continuousScroll = ScrollController();
@@ -176,6 +178,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     final bright = await _storage.getBrightness();
     final smode = await _storage.getScrollMode();
     final srib = await _storage.getShowRibbon();
+    final land = await _storage.getLandscapeReading();
+    final hideSys = await _storage.getHideStatusBar();
     final bms = await _storage.getBookmarks();
     final notes = await _storage.getAyahNotes();
     final savedRecId = await _storage.getReciterId();
@@ -219,6 +223,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       _brightness = bright.clamp(0.3, 1.0);
       _scrollMode = smode;
       _showSideRibbon = srib;
+      _landscapeReading = land;
+      _hideStatusBar = hideSys;
       _selectedTafsirId = savedTafsir;
       _usePlainEdition = savedPlain;
       _autoScrollSpeed = savedAutoSpeed.clamp(0.5, 4.5);
@@ -233,6 +239,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       _selectedAyah = restoredAyah;
       _ready = true;
     });
+    _applyOrientation(_landscapeReading);
+    _applySystemStatusBar(_hideStatusBar);
     _storage.recordTodayReading();
     _checkStartupTools();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -689,6 +697,27 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     _storage.saveHideBorder(_hideBorder);
   }
 
+  void _applyOrientation(bool landscape) {
+    if (kIsWeb) return;
+    if (landscape) {
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    } else {
+      SystemChrome.setPreferredOrientations([]);
+    }
+  }
+
+  void _applySystemStatusBar(bool hide) {
+    if (kIsWeb) return;
+    if (hide) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
+  }
+
   ColorFilter? _pageColorFilter() {
     if (_readingTheme == 'night') {
       return const ColorFilter.matrix([
@@ -728,6 +757,73 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       default:
         return Colors.white;
     }
+  }
+
+  void _openCopyAyahDialog(AyahItem a) {
+    final sName = surahNameByNumber(a.surah);
+    showDialog(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: Color(0xFFD4AF37), width: 1.4),
+          ),
+          title: Row(
+            children: [
+              const Icon(Icons.copy_rounded, color: Color(0xFF0B3B2E), size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'سورة $sName • آية ${a.ayah}',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0B3B2E)),
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFAF4E4),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0x88D4AF37)),
+              ),
+              child: Text(
+                '﴿${a.text}﴾',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 18, height: 1.85, fontWeight: FontWeight.w600, color: Color(0xFF1A1610)),
+              ),
+            ),
+          ),
+          actionsAlignment: MainAxisAlignment.spaceEvenly,
+          actions: [
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B3B2E), foregroundColor: Colors.white),
+              icon: const Icon(Icons.copy, size: 16),
+              label: const Text('نسخ بالتشكيل'),
+              onPressed: () {
+                Navigator.pop(ctx);
+                _copyAyah(a, withTashkeel: true);
+              },
+            ),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF0B3B2E),
+                side: const BorderSide(color: Color(0xFFD4AF37)),
+              ),
+              icon: const Icon(Icons.content_copy, size: 16),
+              label: const Text('بدون تشكيل'),
+              onPressed: () {
+                Navigator.pop(ctx);
+                _copyAyah(a, withTashkeel: false);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _copyAyah(AyahItem a, {required bool withTashkeel, String? tafsir}) {
@@ -3683,6 +3779,32 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 ],
               ),
             ),
+            const Divider(color: Color(0x33FFFFFF)),
+            SwitchListTile(
+              dense: true,
+              activeColor: const Color(0xFFE5C158),
+              secondary: const Icon(Icons.screen_rotation, color: Color(0xFFE5C158), size: 20),
+              title: const Text('القراءة الأفقية (بالعرض)', style: TextStyle(color: Colors.white, fontSize: 13)),
+              value: _landscapeReading,
+              onChanged: (v) {
+                setState(() => _landscapeReading = v);
+                _storage.saveLandscapeReading(v);
+                _applyOrientation(v);
+              },
+            ),
+            SwitchListTile(
+              dense: true,
+              activeColor: const Color(0xFFE5C158),
+              secondary: const Icon(Icons.fullscreen, color: Color(0xFFE5C158), size: 20),
+              title: const Text('إخفاء شريط الهاتف العلوي', style: TextStyle(color: Colors.white, fontSize: 13)),
+              subtitle: const Text('إخفاء البطارية والتغطية والساعة أثناء القراءة', style: TextStyle(color: Colors.white60, fontSize: 11)),
+              value: _hideStatusBar,
+              onChanged: (v) {
+                setState(() => _hideStatusBar = v);
+                _storage.saveHideStatusBar(v);
+                _applySystemStatusBar(v);
+              },
+            ),
           ],
         ),
       ),
@@ -3782,6 +3904,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
           fileName: app.file,
           title: app.title,
           filter: filter,
+          isNight: _readingTheme == 'night',
           continuous: continuous,
           continuousHeight: continuous ? _continuousPageExtent(context) : null,
           onTap: () {
@@ -3895,7 +4018,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                     hideBorder: _hideBorder,
                   ),
                 ),
-                if (!_hideBorder)
+                if (!_hideBorder && pageNum >= 3)
                   Builder(
                     builder: (_) {
                       final ib = QuranDataService.instance.getPageInnerBox(pageNum, useRasm: _usePlainEdition);
@@ -5021,6 +5144,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
         body: !_ready
             ? const Center(child: CircularProgressIndicator(color: Color(0xFF0B3B2E)))
             : SafeArea(
+          top: !_hideStatusBar,
+          bottom: !_hideStatusBar,
           child: Listener(
             behavior: HitTestBehavior.translucent,
             onPointerDown: (_) {
@@ -5277,23 +5402,6 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                                 child: Row(
                                   children: [
                                     _ActionPill(
-                                      icon: Icons.play_arrow,
-                                      label: 'تلاوة',
-                                      onTap: () {
-                                        final idx = _pageAyahs.indexWhere(
-                                          (a) => a.surah == _selectedAyah!.surah && a.ayah == _selectedAyah!.ayah,
-                                        );
-                                        if (idx >= 0) _playFromAyahIndex(idx);
-                                      },
-                                    ),
-                                    const SizedBox(width: 4),
-                                    _ActionPill(
-                                      icon: Icons.menu_book,
-                                      label: 'تفسير',
-                                      onTap: () => _openTafsirSheet(focusAyah: _selectedAyah, initialTab: 0),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    _ActionPill(
                                       icon: Icons.translate,
                                       label: 'معاني',
                                       onTap: () => _openTafsirSheet(focusAyah: _selectedAyah, initialTab: 1),
@@ -5326,13 +5434,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                                     _ActionPill(
                                       icon: Icons.copy,
                                       label: 'نسخ',
-                                      onTap: () => _copyAyah(_selectedAyah!, withTashkeel: true),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    _ActionPill(
-                                      icon: Icons.content_copy,
-                                      label: 'بلا تشكيل',
-                                      onTap: () => _copyAyah(_selectedAyah!, withTashkeel: false),
+                                      onTap: () => _openCopyAyahDialog(_selectedAyah!),
                                     ),
                                     const SizedBox(width: 4),
                                     _ActionPill(
@@ -5413,7 +5515,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                                 ),
                                 Text(
                                   _appendixIndex >= 0
-                                      ? 'ملحق المصحف المخطوط'
+                                      ? 'ملحق المصحف المخطوط • صفحة ${kExtraPageLetters[_kMushafAppendices[_appendixIndex].file] ?? ""}'
                                       : 'الجزء $juz • صفحة $_currentPage${_sleepMinutesLeft > 0 ? " • ⏱ $_sleepMinutesLeftد" : ""}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -5473,8 +5575,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                         ),
                         _BarBtn(
                           icon: Icons.menu_book,
-                          label: 'التفسير',
-                          onTap: () => _openTafsirSheet(initialTab: 0),
+                          label: 'التفسير والمعاني\nوالإعراب',
+                          onTap: () => _openTafsirSheet(focusAyah: _selectedAyah ?? _playingAyahItem, initialTab: 0),
                         ),
                         _BarBtn(
                           icon: Icons.compare_arrows,
@@ -5591,8 +5693,9 @@ class _AyahOverlayPainter extends CustomPainter {
     '38:24', '41:38', '53:62', '84:21', '96:19',
   };
 
-  // مواضع السكتات اللطيفة في رواية حفص عن عاصم
+  // مواضع السكتات اللطيفة والإمالة في رواية حفص عن عاصم
   static const Map<String, String> kSaktahLabels = {
+    '11:41': 'إمالة',
     '18:1': 'سكتة لطيفة',
     '36:52': 'سكتة لطيفة',
     '75:27': 'سكتة لطيفة',
@@ -5799,7 +5902,12 @@ class _BarBtn extends StatelessWidget {
           children: [
             Icon(icon, color: const Color(0xFFE5C158), size: 22),
             const SizedBox(height: 2),
-            Text(label, style: const TextStyle(color: Colors.white, fontSize: 11)),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              style: TextStyle(color: Colors.white, fontSize: label.length > 10 ? 9.0 : 11.0, height: 1.12),
+            ),
           ],
         ),
       ),

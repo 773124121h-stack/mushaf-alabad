@@ -124,8 +124,19 @@ def detect_gold_banners(arr, x1, y1, x2, y2, max_banners=99):
 
 
 def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
-    """Detect crimson-ringed dark-outlined Ayah rosettes and merge left+right arcs."""
-    ix1, iy1, ix2, iy2 = x1, y1 + 1, x2, y2 - 1
+    """Detect crimson-ringed dark-outlined Ayah rosettes strictly inside `lines` (never Basmalah/banners),
+    including rosettes touching the left/right inner border (e.g. Al-Qiyamah 40, At-Tariq 3/10/17)."""
+    if not lines:
+        return []
+    H_img, W_img, _ = arr.shape
+    # Expand left by 5px ONLY to catch left-edge rosettes touching x1, NEVER crossing into the ornamental border!
+    ix1 = max(0, x1 - 5)
+    ix2 = x2
+    iy1 = max(y1, lines[0][0] - 4)
+    iy2 = min(y2, lines[-1][1] + 4)
+    if iy2 - iy1 < 8 or ix2 - ix1 < 20:
+        return []
+
     sub = arr[iy1:iy2, ix1:ix2].astype(np.int16)
     r, g, b = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
     red = (r > 90) & (r - g > 30) & (r - b > 30) & (g < 145)
@@ -169,13 +180,16 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
                             q.append((ny, nx))
         bw = (mxx - mnx + 1) * 2
         bh = (mxy - mny + 1) * 2
-        if bw < 8 or bw > 70 or bh < 16 or bh > 76 or cnt < 7:
+        if bw < 8 or bw > 68 or bh < 16 or bh > 76 or cnt < 7:
+            continue
+        # Reject wide horizontal red words like "الله" when not enclosed in a rosette ring
+        if bw > bh * 1.45 and bh < 34:
             continue
         mx = ix1 + (mnx + mxx)
         my = iy1 + (mny + mxy)
 
-        py1, py2 = max(iy1, int(my) - 24), min(iy2, int(my) + 24)
-        px1, px2 = max(ix1, int(mx) - 20), min(ix2, int(mx) + 20)
+        py1, py2 = max(0, int(my) - 24), min(H_img, int(my) + 24)
+        px1, px2 = max(0, int(mx) - 20), min(W_img, int(mx) + 20)
         patch = arr[py1:py2, px1:px2].astype(np.int16)
         if patch.size == 0:
             continue
@@ -186,7 +200,12 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
         cy1, cy2 = max(0, patch.shape[0] // 2 - 8), min(patch.shape[0], patch.shape[0] // 2 + 8)
         cx1, cx2 = max(0, patch.shape[1] // 2 - 8), min(patch.shape[1], patch.shape[1] // 2 + 8)
         center_white = (pgray[cy1:cy2, cx1:cx2] > 185).mean()
-        if dark_neutral.mean() >= 0.07 and red_px.mean() >= 0.03 and center_white >= 0.08:
+        if mx < x1 - 4 or mx > x2 - 2:
+            continue
+        at_edge = (mx < x1 + 8) or (mx > x2 - 8)
+        min_dark = 0.10 if at_edge else 0.07
+        min_white = 0.12 if at_edge else 0.08
+        if dark_neutral.mean() >= min_dark and red_px.mean() >= 0.03 and center_white >= min_white:
             raw.append((float(mx), float(my)))
 
     merged = []
@@ -205,16 +224,18 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
         best_li = None
         best_d = 9999.0
         for li, (ly1, ly2) in enumerate(lines):
+            # Strict line containment (+-8px) so Basmalah/neighbor rows NEVER leak into a line!
+            if my < ly1 - 8 or my > ly2 + 8:
+                continue
             cy = (ly1 + ly2) / 2.0
             d = abs(my - cy)
-            if d < best_d and d <= (ly2 - ly1) * 0.85:
+            if d < best_d:
                 best_d = d
                 best_li = li
         if best_li is not None:
             assigned.append((best_li, -mx, mx, my))
     assigned.sort()
     return [(li, mx, my) for li, _, mx, my in assigned]
-
 
 def match_rosettes_dp(exp_ends, ros_positions, line_w):
     n = len(exp_ends)

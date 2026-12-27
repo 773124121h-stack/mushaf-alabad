@@ -373,4 +373,13 @@ class StorageService {
     await p.setString(_kStreakLastDate, today);
     return streak;
   }
+
+  static const _kLandscapeReading = 'landscape_reading_mode';
+  static const _kHideStatusBar = 'hide_system_status_bar';
+
+  Future<bool> getLandscapeReading() async => (await SharedPreferences.getInstance()).getBool(_kLandscapeReading) ?? false;
+  Future<void> saveLandscapeReading(bool v) async => (await SharedPreferences.getInstance()).setBool(_kLandscapeReading, v);
+
+  Future<bool> getHideStatusBar() async => (await SharedPreferences.getInstance()).getBool(_kHideStatusBar) ?? false;
+  Future<void> saveHideStatusBar(bool v) async => (await SharedPreferences.getInstance()).setBool(_kHideStatusBar, v);
 }

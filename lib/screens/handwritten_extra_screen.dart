@@ -5,6 +5,116 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+/// إحداثيات الإطار الخارجي الدقيقة المقاسة لكل صفحة ملحقة (صفر هوامش بيضاء - ملء الشاشة بالكامل)
+const Map<String, Rect> kExtraOuterBoxes = {
+  'pdf_610.webp': Rect.fromLTRB(0.1230, 0.0878, 0.8760, 0.9044),
+  'pdf_611.webp': Rect.fromLTRB(0.1260, 0.0942, 0.8770, 0.9101),
+  'pdf_612.webp': Rect.fromLTRB(0.1240, 0.0871, 0.8770, 0.9044),
+  'pdf_616.webp': Rect.fromLTRB(0.1220, 0.0844, 0.8920, 0.9163),
+  'pdf_613.webp': Rect.fromLTRB(0.1240, 0.0885, 0.8770, 0.9036),
+  'pdf_614.webp': Rect.fromLTRB(0.1280, 0.0936, 0.8800, 0.9107),
+  'pdf_615.webp': Rect.fromLTRB(0.1080, 0.0225, 0.8820, 0.9107),
+};
+
+/// ترقيم صفحات الملاحق بالحروف الأبجدية (مثل ترقيم صفحات المصحف لكن بالحروف لتمييزها عن الـ 604 صفحة)
+const Map<String, String> kExtraPageLetters = {
+  'pdf_610.webp': 'أ',
+  'pdf_611.webp': 'ب',
+  'pdf_612.webp': 'ج',
+  'pdf_616.webp': 'د',
+  'pdf_613.webp': 'هـ',
+  'pdf_614.webp': 'و',
+  'pdf_615.webp': 'ز',
+};
+
+Widget _buildCroppedExtraWithLetterBadge(Widget img, String fileName, {required bool isNight}) {
+  final Rect ob = kExtraOuterBoxes[fileName] ?? const Rect.fromLTRB(0.124, 0.088, 0.878, 0.908);
+  final String letter = kExtraPageLetters[fileName] ?? '';
+
+  final double l = ob.left.clamp(0.0, 0.45);
+  final double r = ob.right.clamp(0.55, 1.0);
+  final double t = ob.top.clamp(0.0, 0.45);
+  final double b = ob.bottom.clamp(0.55, 1.0);
+  final double wf = (r - l).clamp(0.35, 1.0);
+  final double hf = (b - t).clamp(0.35, 1.0);
+  final double ax = wf >= 0.999 ? 0.0 : ((2.0 * l) / (1.0 - wf)) - 1.0;
+  final double ay = hf >= 0.999 ? 0.0 : ((2.0 * t) / (1.0 - hf)) - 1.0;
+
+  final double cx = ((ob.left + ob.right) / 2.0) * 1000.0;
+  final double cy = (ob.bottom - 0.019) * 1400.0;
+  const double badgeW = 112.0;
+  const double badgeH = 43.0;
+
+  final Widget fullStack = SizedBox(
+    width: 1000,
+    height: 1400,
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        img,
+        if (letter.isNotEmpty)
+          Positioned(
+            left: cx - badgeW / 2,
+            top: cy - badgeH / 2,
+            width: badgeW,
+            height: badgeH,
+            child: IgnorePointer(
+              child: Container(
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: isNight ? const Color(0xFF1A1E1C) : const Color(0xFFFAF6EB),
+                  borderRadius: BorderRadius.circular(badgeH),
+                  border: Border.all(
+                    color: isNight ? const Color(0xFFD4AF37) : const Color(0xFF2B2418),
+                    width: 1.6,
+                  ),
+                  boxShadow: const [
+                    BoxShadow(color: Color(0x33000000), blurRadius: 2, offset: Offset(0, 1)),
+                  ],
+                ),
+                child: Container(
+                  margin: const EdgeInsets.all(2.0),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(badgeH),
+                    border: Border.all(
+                      color: isNight ? const Color(0x77D4AF37) : const Color(0x998B6F3E),
+                      width: 0.9,
+                    ),
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Text(
+                        letter,
+                        style: TextStyle(
+                          color: isNight ? const Color(0xFFE5C158) : const Color(0xFF1A140B),
+                          fontSize: badgeH * 0.60,
+                          fontWeight: FontWeight.bold,
+                          height: 1.0,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  return ClipRect(
+    child: Align(
+      alignment: Alignment(ax.clamp(-1.0, 1.0), ay.clamp(-1.0, 1.0)),
+      widthFactor: wf,
+      heightFactor: hf,
+      child: fullStack,
+    ),
+  );
+}
+
 class HandwrittenExtraScreen extends StatelessWidget {
   final String title;
   final List<String> fileNames; // e.g. ['pdf_610.webp', 'pdf_611.webp']
@@ -63,6 +173,7 @@ class HandwrittenExtraScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final filter = _filter();
+    final isNight = readingTheme == 'night';
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -73,15 +184,20 @@ class HandwrittenExtraScreen extends StatelessWidget {
           title: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           actions: textFallbackAction != null ? [textFallbackAction!] : null,
         ),
-        body: InteractiveViewer(
-          minScale: 1.0,
-          maxScale: 4.0,
-          child: ListView.builder(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            itemCount: fileNames.length,
-            itemBuilder: (_, i) => _ExtraPageTile(fileName: fileNames[i], filter: filter),
-          ),
-        ),
+        body: fileNames.length == 1
+            ? InteractiveViewer(
+                minScale: 1.0,
+                maxScale: 4.0,
+                child: _ExtraPageTile(fileName: fileNames.first, filter: filter, isNight: isNight, fillScreen: true),
+              )
+            : PageView.builder(
+                itemCount: fileNames.length,
+                itemBuilder: (_, i) => InteractiveViewer(
+                  minScale: 1.0,
+                  maxScale: 4.0,
+                  child: _ExtraPageTile(fileName: fileNames[i], filter: filter, isNight: isNight, fillScreen: true),
+                ),
+              ),
       ),
     );
   }
@@ -90,7 +206,14 @@ class HandwrittenExtraScreen extends StatelessWidget {
 class _ExtraPageTile extends StatefulWidget {
   final String fileName;
   final ColorFilter? filter;
-  const _ExtraPageTile({required this.fileName, required this.filter});
+  final bool isNight;
+  final bool fillScreen;
+  const _ExtraPageTile({
+    required this.fileName,
+    required this.filter,
+    required this.isNight,
+    this.fillScreen = true,
+  });
 
   @override
   State<_ExtraPageTile> createState() => _ExtraPageTileState();
@@ -135,10 +258,7 @@ class _ExtraPageTileState extends State<_ExtraPageTile> {
       future: _resolve(),
       builder: (_, snap) {
         if (snap.connectionState == ConnectionState.waiting) {
-          return const SizedBox(
-            height: 360,
-            child: Center(child: CircularProgressIndicator(color: Color(0xFF0B3B2E))),
-          );
+          return const Center(child: CircularProgressIndicator(color: Color(0xFF0B3B2E)));
         }
         final prov = snap.data;
         if (prov == null) {
@@ -149,7 +269,7 @@ class _ExtraPageTileState extends State<_ExtraPageTile> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Text(
-                    'لم يتم العثور على الصفحة المخطوطة بعد.\nتأكد من رفع صور assets/extras ثم اضغط إعادة المحاولة.',
+                    'لم يتم العثور على الصفحة المخطوطة بعد.\nتأكد من الاتصال ثم اضغط إعادة المحاولة.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Colors.grey),
                   ),
@@ -164,34 +284,29 @@ class _ExtraPageTileState extends State<_ExtraPageTile> {
             ),
           );
         }
-        Widget img = Image(image: prov, fit: BoxFit.fill);
+        Widget img = Image(image: prov, fit: BoxFit.fill, gaplessPlayback: true, filterQuality: FilterQuality.medium);
         if (widget.filter != null) img = ColorFiltered(colorFilter: widget.filter!, child: img);
-        // قصّ الهوامش البيضاء الخارجية لتملأ صفحات الملاحق (دعاء الختم، اصطلاحات الضبط، إلخ) عرض شاشة الهاتف بالكامل
-        final croppedExtra = ClipRect(
-          child: Align(
-            alignment: const Alignment(0.0, 0.02),
-            widthFactor: 0.785,
-            heightFactor: 0.875,
-            child: SizedBox(width: 1000, height: 1400, child: img),
-          ),
-        );
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: SizedBox(
-            width: MediaQuery.of(context).size.width,
-            child: FittedBox(fit: BoxFit.fitWidth, child: croppedExtra),
-          ),
+        final croppedExtra = _buildCroppedExtraWithLetterBadge(img, widget.fileName, isNight: widget.isNight);
+        if (widget.fillScreen) {
+          return SizedBox.expand(
+            child: FittedBox(fit: BoxFit.fill, child: croppedExtra),
+          );
+        }
+        return SizedBox(
+          width: MediaQuery.of(context).size.width,
+          child: FittedBox(fit: BoxFit.fitWidth, child: croppedExtra),
         );
       },
     );
   }
 }
 
-/// بطاقة ملحق مخطوط تُعرض مباشرة بعد سورة الناس داخل قارئ المصحف بنفس التناسق (دون احتسابها كصفحة من 604)
+/// بطاقة ملحق مخطوط تُعرض مباشرة بعد سورة الناس داخل قارئ المصحف بملء شاشة الهاتف مع الترقيم بالحروف (أ، ب، ج، د، هـ، و، ز)
 class HandwrittenExtraPageCard extends StatefulWidget {
   final String fileName;
   final String title;
   final ColorFilter? filter;
+  final bool isNight;
   final bool continuous;
   final double? continuousHeight;
   final VoidCallback? onTap;
@@ -201,6 +316,7 @@ class HandwrittenExtraPageCard extends StatefulWidget {
     required this.fileName,
     required this.title,
     required this.filter,
+    this.isNight = false,
     required this.continuous,
     this.continuousHeight,
     this.onTap,
@@ -284,14 +400,7 @@ class _HandwrittenExtraPageCardState extends State<HandwrittenExtraPageCard> {
           }
           Widget img = Image(image: prov, fit: BoxFit.fill, gaplessPlayback: true, filterQuality: FilterQuality.medium);
           if (widget.filter != null) img = ColorFiltered(colorFilter: widget.filter!, child: img);
-          final cropped = ClipRect(
-            child: Align(
-              alignment: const Alignment(0.0, 0.02),
-              widthFactor: 0.785,
-              heightFactor: 0.875,
-              child: SizedBox(width: 1000, height: 1400, child: img),
-            ),
-          );
+          final cropped = _buildCroppedExtraWithLetterBadge(img, widget.fileName, isNight: widget.isNight);
           if (widget.continuous) {
             return SizedBox(
               width: screenW,

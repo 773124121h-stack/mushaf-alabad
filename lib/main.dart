@@ -158,7 +158,7 @@ class _MushafLaunchHostState extends State<_MushafLaunchHost> {
                                 ),
                                 const SizedBox(height: 8),
                                 const Text(
-                                  'بخط عابد الأشول',
+                                  'بقلم عابد بن عبدالله الأشول',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
                                     color: Colors.white,
