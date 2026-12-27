@@ -129,9 +129,9 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
     if not lines:
         return []
     H_img, W_img, _ = arr.shape
-    # Expand left by 5px ONLY to catch left-edge rosettes touching x1, NEVER crossing into the ornamental border!
-    ix1 = max(0, x1 - 5)
-    ix2 = x2
+    # Stay strictly inside [x1 + 1, x2 - 1] so left/right red frame dots NEVER leak in!
+    ix1 = x1 + 1
+    ix2 = x2 - 1
     iy1 = max(y1, lines[0][0] - 4)
     iy2 = min(y2, lines[-1][1] + 4)
     if iy2 - iy1 < 8 or ix2 - ix1 < 20:
@@ -200,7 +200,7 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
         cy1, cy2 = max(0, patch.shape[0] // 2 - 8), min(patch.shape[0], patch.shape[0] // 2 + 8)
         cx1, cx2 = max(0, patch.shape[1] // 2 - 8), min(patch.shape[1], patch.shape[1] // 2 + 8)
         center_white = (pgray[cy1:cy2, cx1:cx2] > 185).mean()
-        if mx < x1 - 4 or mx > x2 - 2:
+        if mx <= x1 + 2 or mx >= x2 - 2:
             continue
         at_edge = (mx < x1 + 8) or (mx > x2 - 8)
         min_dark = 0.10 if at_edge else 0.07

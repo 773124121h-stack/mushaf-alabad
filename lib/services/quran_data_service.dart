@@ -580,6 +580,38 @@ class QuranDataService {
     return scored.take(limit).map((e) => e.value).toList();
   }
 
+  /// حساب عدد مرات تكرار الكلمة أو الجملة في كامل المصحف (6236 آية) وعدد الآيات التي وردت فيها
+  ({int totalOccurrences, int matchedAyahs}) countOccurrences(String query) {
+    final q = normalizeVoiceQuery(query);
+    if (q.length < 2) return (totalOccurrences: 0, matchedAyahs: 0);
+    int total = 0;
+    int ayahs = 0;
+    for (final item in _allAyahs) {
+      int idx = item.clean.indexOf(q);
+      if (idx != -1) {
+        ayahs++;
+        while (idx != -1) {
+          total++;
+          idx = item.clean.indexOf(q, idx + q.length);
+        }
+      }
+    }
+    if (ayahs > 0) return (totalOccurrences: total, matchedAyahs: ayahs);
+
+    final words = q.split(' ').where((w) => w.length >= 2).toList();
+    if (words.length < 2) return (totalOccurrences: 0, matchedAyahs: 0);
+    final minMatch = words.length == 2 ? 2 : (words.length * 0.65).ceil();
+    int approxAyahs = 0;
+    for (final item in _allAyahs) {
+      int hits = 0;
+      for (final w in words) {
+        if (item.clean.contains(w)) hits++;
+      }
+      if (hits >= minMatch) approxAyahs++;
+    }
+    return (totalOccurrences: 0, matchedAyahs: approxAyahs);
+  }
+
   AyahItem? getAyahBySurahAndNum(int surah, int ayah) {
     for (final a in _allAyahs) {
       if (a.surah == surah && a.ayah == ayah) return a;

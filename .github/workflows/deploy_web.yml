@@ -51,7 +51,7 @@ jobs:
           sed -i '/assets\/pages_plain\//d' pubspec.yaml
           sed -i '/assets\/extras\//d' pubspec.yaml
           flutter pub get
-          flutter build web --release --base-href "/mushaf-alabad/"
+          flutter build web --release --no-web-resources-cdn --base-href "/mushaf-alabad/"
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

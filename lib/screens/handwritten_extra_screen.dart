@@ -184,20 +184,21 @@ class HandwrittenExtraScreen extends StatelessWidget {
           title: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           actions: textFallbackAction != null ? [textFallbackAction!] : null,
         ),
-        body: fileNames.length == 1
-            ? InteractiveViewer(
-                minScale: 1.0,
-                maxScale: 4.0,
-                child: _ExtraPageTile(fileName: fileNames.first, filter: filter, isNight: isNight, fillScreen: true),
-              )
-            : PageView.builder(
-                itemCount: fileNames.length,
-                itemBuilder: (_, i) => InteractiveViewer(
-                  minScale: 1.0,
-                  maxScale: 4.0,
-                  child: _ExtraPageTile(fileName: fileNames[i], filter: filter, isNight: isNight, fillScreen: true),
-                ),
-              ),
+        body: Builder(
+          builder: (ctx) {
+            final isLandscape = MediaQuery.of(ctx).orientation == Orientation.landscape;
+            Widget buildTile(String fn) {
+              final tile = _ExtraPageTile(fileName: fn, filter: filter, isNight: isNight, fillScreen: !isLandscape);
+              if (isLandscape) return tile;
+              return InteractiveViewer(minScale: 1.0, maxScale: 4.0, child: tile);
+            }
+            if (fileNames.length == 1) return buildTile(fileNames.first);
+            return PageView.builder(
+              itemCount: fileNames.length,
+              itemBuilder: (_, i) => buildTile(fileNames[i]),
+            );
+          },
+        ),
       ),
     );
   }
@@ -287,14 +288,18 @@ class _ExtraPageTileState extends State<_ExtraPageTile> {
         Widget img = Image(image: prov, fit: BoxFit.fill, gaplessPlayback: true, filterQuality: FilterQuality.medium);
         if (widget.filter != null) img = ColorFiltered(colorFilter: widget.filter!, child: img);
         final croppedExtra = _buildCroppedExtraWithLetterBadge(img, widget.fileName, isNight: widget.isNight);
-        if (widget.fillScreen) {
+        final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+        if (widget.fillScreen && !isLandscape) {
           return SizedBox.expand(
             child: FittedBox(fit: BoxFit.fill, child: croppedExtra),
           );
         }
-        return SizedBox(
-          width: MediaQuery.of(context).size.width,
-          child: FittedBox(fit: BoxFit.fitWidth, child: croppedExtra),
+        return SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: SizedBox(
+            width: MediaQuery.of(context).size.width,
+            child: FittedBox(fit: BoxFit.fitWidth, child: croppedExtra),
+          ),
         );
       },
     );
@@ -401,11 +406,27 @@ class _HandwrittenExtraPageCardState extends State<HandwrittenExtraPageCard> {
           Widget img = Image(image: prov, fit: BoxFit.fill, gaplessPlayback: true, filterQuality: FilterQuality.medium);
           if (widget.filter != null) img = ColorFiltered(colorFilter: widget.filter!, child: img);
           final cropped = _buildCroppedExtraWithLetterBadge(img, widget.fileName, isNight: widget.isNight);
+          final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
           if (widget.continuous) {
+            if (isLandscape) {
+              return SizedBox(
+                width: screenW,
+                child: FittedBox(fit: BoxFit.fitWidth, child: cropped),
+              );
+            }
             return SizedBox(
               width: screenW,
               height: widget.continuousHeight ?? screenW * 1.4,
               child: FittedBox(fit: BoxFit.fill, child: cropped),
+            );
+          }
+          if (isLandscape) {
+            return SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: SizedBox(
+                width: screenW,
+                child: FittedBox(fit: BoxFit.fitWidth, child: cropped),
+              ),
             );
           }
           return SizedBox.expand(

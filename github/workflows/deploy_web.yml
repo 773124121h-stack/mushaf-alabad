@@ -1,0 +1,66 @@
+name: Deploy Mushaf Al-Abad Web Preview (GitHub Pages)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build_and_deploy_web:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Fetch Quran data & Ayah coordinates
+        run: |
+          pip install -q pillow numpy
+          python3 scripts/fetch_quran_data.py
+          python3 scripts/generate_ayah_coords.py
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate Web scaffolding & Build Flutter Web
+        run: |
+          if [ ! -d "web" ]; then
+            flutter create --platforms=web --org com.alabad --project-name mushaf_alabad /tmp/web_scaffold
+            cp -r /tmp/web_scaffold/web ./web
+          fi
+          sed -i '/assets\/pages\//d' pubspec.yaml
+          sed -i '/assets\/pages_plain\//d' pubspec.yaml
+          sed -i '/assets\/extras\//d' pubspec.yaml
+          flutter pub get
+          flutter build web --release --base-href "/mushaf-alabad/"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Web Preview Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
