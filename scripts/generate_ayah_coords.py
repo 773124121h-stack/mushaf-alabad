@@ -46,7 +46,7 @@ def find_inner_box(arr, page_num):
     # using raw gray<175 (including gold-touched inner frame) avoids jumping to the outer border (e.g. Page 586)!
     frame_row = (gray[:, int(w * 0.24):int(w * 0.76)] < 175).mean(axis=1)
     t_band = np.where(frame_row[int(h * 0.112):int(h * 0.145)] > 0.65)[0]
-    b_band = np.where(mid_row[int(h * 0.855):int(h * 0.93)] > 0.68)[0]
+    b_band = np.where(frame_row[int(h * 0.855):int(h * 0.905)] > 0.65)[0]
 
     # Tight inner edge of the ornamental frame (keeps 100% of edge calligraphy & top Surah banners unclipped!)
     x1 = (int(w * 0.08) + int(l_band[-1]) + 2) if len(l_band) else int(w * 0.180)
@@ -169,7 +169,7 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
                             q.append((ny, nx))
         bw = (mxx - mnx + 1) * 2
         bh = (mxy - mny + 1) * 2
-        if bw < 11 or bw > 70 or bh < 16 or bh > 76 or cnt < 7:
+        if bw < 8 or bw > 70 or bh < 16 or bh > 76 or cnt < 7:
             continue
         mx = ix1 + (mnx + mxx)
         my = iy1 + (mny + mxy)
@@ -193,7 +193,7 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
     for mx, my in raw:
         found = False
         for idx, (ex, ey, n) in enumerate(merged):
-            if abs(mx - ex) <= 46 and abs(my - ey) <= 22:
+            if (abs(mx - ex) <= 38 and abs(my - ey) <= 22) or (abs(mx - ex) <= 14 and abs(my - ey) <= 36):
                 merged[idx] = ((ex * n + mx) / (n + 1), (ey * n + my) / (n + 1), n + 1)
                 found = True
                 break
