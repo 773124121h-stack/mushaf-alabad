@@ -264,8 +264,44 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
                   )
                 : ListView.builder(
                     padding: const EdgeInsets.fromLTRB(14, 14, 14, 84),
-                    itemCount: _plans.length,
-                    itemBuilder: (_, i) {
+                    itemCount: _plans.length + 1,
+                    itemBuilder: (_, idx) {
+                      if (idx == 0) {
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0B3B2E),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: const Color(0xFFD4AF37), width: 1.2),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.local_fire_department, color: Color(0xFFE5C158), size: 26),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _readingStreak > 0
+                                          ? 'سلسلة القراءة المتتالية: $_readingStreak ${_readingStreak == 1 ? "يوم" : "أيام"}'
+                                          : 'ابدأ سلسلة قراءتك اليومية اليوم',
+                                      style: const TextStyle(color: Color(0xFFE5C158), fontWeight: FontWeight.bold, fontSize: 14),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    const Text(
+                                      'أحبّ الأعمال إلى الله أدومها وإن قلّ',
+                                      style: TextStyle(color: Colors.white70, fontSize: 12),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+                      final i = idx - 1;
                       final p = _plans[i];
                       final curSafe = p.currentPage.clamp(1, 604);
                       final endSafe = p.nextWirdEndPage;
@@ -329,6 +365,11 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
                               Text(
                                 'أُنجز ${p.pagesRead} من ${p.totalPages} صفحة • الورد اليومي: ${p.pagesPerDay} صفحة (${p.targetDays} يوماً)',
                                 style: TextStyle(fontSize: 12.5, color: txtColor.withOpacity(0.8)),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'التاريخ المتوقع للختم: ${_expectedFinishDate(p)}',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: isDark ? const Color(0xFFE5C158) : const Color(0xFF0B3B2E)),
                               ),
                               if (!p.isCompleted) ...[
                                 const SizedBox(height: 8),

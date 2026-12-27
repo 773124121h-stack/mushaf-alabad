@@ -2870,8 +2870,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
         : 'سورة $surahName (${first.ayah}) - سورة ${surahNameByNumber(last.surah)} (${last.ayah})';
     if (kIsWeb) {
       final body = items.map((a) => '﴿${a.text}﴾ (${a.ayah})').join(' ');
-      await Share.share('$body
-[$rangeLabel] | مصحف العابد');
+      await Share.share('$body\n[$rangeLabel] | مصحف العابد');
       return;
     }
     try {
@@ -2956,8 +2955,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
 
       TextPainter? tafsirTp;
       if (withTafsir) {
-        final combinedTafsir = items.map((a) => '(${a.ayah}) ${a.muyassar}').join('
-');
+        final combinedTafsir = items.map((a) => '(${a.ayah}) ${a.muyassar}').join('\n');
         tafsirTp = TextPainter(
           text: TextSpan(
             text: combinedTafsir,
