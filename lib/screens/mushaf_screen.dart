@@ -158,6 +158,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       mutashabihatMode: _mutashabihatMode,
       irabId: _selectedIrabId,
       gharibId: _selectedGharibId,
+      landscapeReading: _landscapeReading,
+      hideStatusBar: _hideStatusBar,
     );
   }
 
@@ -690,6 +692,106 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   void _setTheme(String mode) {
     setState(() => _readingTheme = mode);
     _storage.saveReadingTheme(mode);
+    _persistAllState();
+  }
+
+  void _openDisplayLightSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0B3B2E),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 44,
+                      height: 4.5,
+                      decoration: BoxDecoration(color: Colors.white30, borderRadius: BorderRadius.circular(4)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.brightness_6_outlined, color: Color(0xFFE5C158), size: 22),
+                      SizedBox(width: 8),
+                      Text(
+                        'الإضاءة وألوان القراءة',
+                        style: TextStyle(color: Color(0xFFE5C158), fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Text('لون خلفية المصحف:', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      _ThemeChip(
+                        label: 'أبيض',
+                        selected: _readingTheme == 'day',
+                        onTap: () { _setTheme('day'); setS(() {}); },
+                      ),
+                      _ThemeChip(
+                        label: 'كريمي',
+                        selected: _readingTheme == 'sepia',
+                        onTap: () { _setTheme('sepia'); setS(() {}); },
+                      ),
+                      _ThemeChip(
+                        label: 'أخضر هادئ',
+                        selected: _readingTheme == 'mint',
+                        onTap: () { _setTheme('mint'); setS(() {}); },
+                      ),
+                      _ThemeChip(
+                        label: 'ليلي',
+                        selected: _readingTheme == 'night',
+                        onTap: () { _setTheme('night'); setS(() {}); },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      const Icon(Icons.wb_sunny_outlined, color: Color(0xFFE5C158), size: 20),
+                      const SizedBox(width: 8),
+                      const Text('درجة السطوع:', style: TextStyle(color: Colors.white, fontSize: 13.5)),
+                      const Spacer(),
+                      Text(
+                        '${(_brightness * 100).round()}%',
+                        style: const TextStyle(color: Color(0xFFE5C158), fontWeight: FontWeight.bold, fontSize: 13.5),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: _brightness,
+                    min: 0.3,
+                    max: 1.0,
+                    activeColor: const Color(0xFFE5C158),
+                    inactiveColor: Colors.white24,
+                    onChanged: (v) {
+                      setState(() => _brightness = v);
+                      setS(() {});
+                      _storage.saveBrightness(v);
+                    },
+                    onChangeEnd: (_) => _persistAllState(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _toggleBorder() {
@@ -2004,28 +2106,58 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 voiceStatus = 'جاري الاستماع الآن... انطق اسم السورة أو اتلُ الآية';
               });
             }
-            // Prefer on-device offline Arabic recognition first; Android automatically uses offline pack if installed
-            await speech.listen(
-              localeId: 'ar_SA',
-              listenMode: stt.ListenMode.search,
-              partialResults: true,
-              onDevice: false,
-              onResult: (res) {
-                if (!ctx.mounted) return;
-                final spoken = res.recognizedWords.trim();
-                if (spoken.isNotEmpty) {
-                  ctrl.text = spoken;
-                  ctrl.selection = TextSelection.fromPosition(TextPosition(offset: spoken.length));
-                  setS(() {
-                    q = spoken;
-                    if (res.finalResult) {
-                      listening = false;
-                      voiceStatus = 'تم التعرف: «$spoken»';
-                    }
-                  });
-                }
-              },
-            );
+            // محاولة التعرف الصوتي دون إنترنت أولاً (onDevice: true) باستخدام حزمة العربية المثبتة على الهاتف
+            String chosenLocale = 'ar_SA';
+            try {
+              final locales = await speech.locales();
+              final arLocale = locales.where((l) => l.localeId.toLowerCase().startsWith('ar')).toList();
+              if (arLocale.isNotEmpty) {
+                final sa = arLocale.where((l) => l.localeId.toLowerCase().contains('sa')).toList();
+                chosenLocale = sa.isNotEmpty ? sa.first.localeId : arLocale.first.localeId;
+              }
+            } catch (_) {}
+
+            void handleResult(dynamic res) {
+              if (!ctx.mounted) return;
+              final spoken = (res.recognizedWords as String).trim();
+              if (spoken.isNotEmpty) {
+                ctrl.text = spoken;
+                ctrl.selection = TextSelection.fromPosition(TextPosition(offset: spoken.length));
+                setS(() {
+                  q = spoken;
+                  if (res.finalResult == true) {
+                    listening = false;
+                    voiceStatus = 'تم التعرف: «$spoken»';
+                  }
+                });
+              }
+            }
+
+            bool startedOffline = false;
+            try {
+              await speech.listen(
+                localeId: chosenLocale,
+                listenMode: stt.ListenMode.search,
+                partialResults: true,
+                onDevice: true,
+                onResult: handleResult,
+              );
+              startedOffline = true;
+            } catch (_) {
+              startedOffline = false;
+            }
+            if (!startedOffline) {
+              if (ctx.mounted) {
+                setS(() => voiceStatus = 'جاري الاستماع (للعمل دون نت: نزّل حزمة العربية من إعدادات الصوت في Google)...');
+              }
+              await speech.listen(
+                localeId: chosenLocale,
+                listenMode: stt.ListenMode.search,
+                partialResults: true,
+                onDevice: false,
+                onResult: handleResult,
+              );
+            }
           }
 
           if (startVoiceImmediately && !voiceInitStarted) {
@@ -2122,6 +2254,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                             child: TextField(
                               controller: ctrl,
                               autofocus: !startVoiceImmediately && initialMode == 0 && searchMode == 0 && q.isEmpty,
+                              textInputAction: TextInputAction.search,
+                              onSubmitted: (_) => FocusScope.of(ctx).unfocus(),
                               decoration: InputDecoration(
                                 hintText: searchMode == 1
                                     ? 'ابحث بالمعنى أو الموضوع (الرزق، الصبر، بر الوالدين...)'
@@ -2291,6 +2425,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                                     ),
                                     Expanded(
                                       child: ListView.separated(
+                                        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                                         itemCount: selectedTopic!.featuredAyahs.length,
                                         separatorBuilder: (_, __) => const Divider(height: 1),
                                         itemBuilder: (_, i) {
@@ -2339,6 +2474,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                                       ),
                                     )
                                   : ListView.separated(
+                                      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                                       itemCount: semanticResults.length,
                                       separatorBuilder: (_, __) => const Divider(height: 1),
                                       itemBuilder: (_, i) {
@@ -2379,6 +2515,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                                       ),
                                     )
                                   : ListView.separated(
+                                      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                                       itemCount: results.length,
                                       separatorBuilder: (_, __) => const Divider(height: 1),
                                       itemBuilder: (_, i) {
@@ -3750,6 +3887,90 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               ],
             ),
             const Divider(color: Color(0x33FFFFFF)),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Text('طريقة تمرير الصفحات:', style: TextStyle(color: Color(0xFFE5C158), fontSize: 12.5, fontWeight: FontWeight.bold)),
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                _ThemeChip(label: 'يمين - يسار', selected: _scrollMode == 'horizontal', onTap: () { _setScrollMode('horizontal'); _persistAllState(); }),
+                _ThemeChip(label: 'عمودي صفحات', selected: _scrollMode == 'vertical_page', onTap: () { _setScrollMode('vertical_page'); _persistAllState(); }),
+                _ThemeChip(label: 'عمودي متصل', selected: _scrollMode == 'vertical_continuous', onTap: () { _setScrollMode('vertical_continuous'); _persistAllState(); }),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('نسخة المصحف:', style: TextStyle(color: Color(0xFFE5C158), fontSize: 12.5, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      _ThemeChip(
+                        label: 'بدون رسم (تلقائي)',
+                        selected: !_usePlainEdition,
+                        onTap: () {
+                          setState(() {
+                            _usePlainEdition = false;
+                            PageImageService.instance.usePlainEdition = false;
+                            _loadPageMeta(_currentPage);
+                          });
+                          _storage.saveUsePlainEdition(false);
+                          _persistAllState();
+                        },
+                      ),
+                      _ThemeChip(
+                        label: 'مصحف العابد بالرسم',
+                        selected: _usePlainEdition,
+                        onTap: () {
+                          setState(() {
+                            _usePlainEdition = true;
+                            PageImageService.instance.usePlainEdition = true;
+                            _loadPageMeta(_currentPage);
+                          });
+                          _storage.saveUsePlainEdition(true);
+                          _persistAllState();
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            SwitchListTile(
+              dense: true,
+              activeColor: const Color(0xFFE5C158),
+              secondary: const Icon(Icons.screen_rotation, color: Color(0xFFE5C158), size: 20),
+              title: const Text('التدوير التلقائي (أفقي وعمودي)', style: TextStyle(color: Colors.white, fontSize: 13)),
+              subtitle: const Text('يدور المصحف تلقائياً مع اتجاه الهاتف عند التفعيل', style: TextStyle(color: Colors.white60, fontSize: 11)),
+              value: _landscapeReading,
+              onChanged: (v) {
+                setState(() => _landscapeReading = v);
+                _storage.saveLandscapeReading(v);
+                _applyOrientation(v);
+                _persistAllState();
+              },
+            ),
+            SwitchListTile(
+              dense: true,
+              activeColor: const Color(0xFFE5C158),
+              secondary: const Icon(Icons.fullscreen, color: Color(0xFFE5C158), size: 20),
+              title: const Text('إخفاء شريط الهاتف العلوي', style: TextStyle(color: Colors.white, fontSize: 13)),
+              subtitle: const Text('إخفاء البطارية والتغطية والساعة أثناء القراءة', style: TextStyle(color: Colors.white60, fontSize: 11)),
+              value: _hideStatusBar,
+              onChanged: (v) {
+                setState(() => _hideStatusBar = v);
+                _storage.saveHideStatusBar(v);
+                _applySystemStatusBar(v);
+                _persistAllState();
+              },
+            ),
+            const Divider(color: Color(0x33FFFFFF)),
             _DrawerTile(icon: Icons.search, title: 'بحث في نصوص الآيات', onTap: () { Navigator.pop(context); _openSearchSheet(); }),
             _DrawerTile(icon: Icons.mic, title: 'البحث الصوتي (سورة أو آية)', onTap: () { Navigator.pop(context); _openSearchSheet(startVoiceImmediately: true); }),
             _DrawerTile(icon: Icons.auto_awesome_outlined, title: 'البحث الموضوعي وبالمعنى (دون نت)', onTap: () { Navigator.pop(context); _openSearchSheet(initialMode: 2); }),
@@ -3777,47 +3998,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               Navigator.pop(context);
               setState(() => _splitTafsirMode = !_splitTafsirMode);
               _storage.saveSplitTafsirMode(_splitTafsirMode);
+              _persistAllState();
             }),
-
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('نسخة المصحف:', style: TextStyle(color: Color(0xFFE5C158), fontSize: 12, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      _ThemeChip(
-                        label: 'بدون رسم (تلقائي)',
-                        selected: !_usePlainEdition,
-                        onTap: () {
-                          setState(() {
-                            _usePlainEdition = false;
-                            PageImageService.instance.usePlainEdition = false;
-                            _loadPageMeta(_currentPage);
-                          });
-                          _storage.saveUsePlainEdition(false);
-                        },
-                      ),
-                      _ThemeChip(
-                        label: 'مصحف العابد بالرسم',
-                        selected: _usePlainEdition,
-                        onTap: () {
-                          setState(() {
-                            _usePlainEdition = true;
-                            PageImageService.instance.usePlainEdition = true;
-                            _loadPageMeta(_currentPage);
-                          });
-                          _storage.saveUsePlainEdition(true);
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
             const Divider(color: Color(0x33FFFFFF)),
             _DrawerTile(icon: Icons.share, title: 'مشاركة الصفحة القرآنية كصورة', onTap: () {
               Navigator.pop(context);
@@ -3957,18 +4139,6 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               ),
             ),
             const Divider(color: Color(0x33FFFFFF)),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Text('طريقة تمرير الصفحات:', style: TextStyle(color: Color(0xFFE5C158), fontSize: 13)),
-            ),
-            Wrap(
-              spacing: 6,
-              children: [
-                _ThemeChip(label: 'يمين - يسار', selected: _scrollMode == 'horizontal', onTap: () => _setScrollMode('horizontal')),
-                _ThemeChip(label: 'عمودي صفحات', selected: _scrollMode == 'vertical_page', onTap: () => _setScrollMode('vertical_page')),
-                _ThemeChip(label: 'عمودي متصل', selected: _scrollMode == 'vertical_continuous', onTap: () => _setScrollMode('vertical_continuous')),
-              ],
-            ),
             SwitchListTile(
               dense: true,
               activeColor: const Color(0xFFE5C158),
@@ -3977,6 +4147,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               onChanged: (v) {
                 setState(() => _showSideRibbon = v);
                 _storage.saveShowRibbon(v);
+                _persistAllState();
               },
             ),
             const Divider(color: Color(0x33FFFFFF)),
@@ -4017,33 +4188,199 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               ),
             ),
             const Divider(color: Color(0x33FFFFFF)),
-            SwitchListTile(
-              dense: true,
-              activeColor: const Color(0xFFE5C158),
-              secondary: const Icon(Icons.screen_rotation, color: Color(0xFFE5C158), size: 20),
-              title: const Text('التدوير التلقائي (أفقي وعمودي)', style: TextStyle(color: Colors.white, fontSize: 13)),
-              subtitle: const Text('يدور المصحف تلقائياً مع اتجاه الهاتف عند التفعيل', style: TextStyle(color: Colors.white60, fontSize: 11)),
-              value: _landscapeReading,
-              onChanged: (v) {
-                setState(() => _landscapeReading = v);
-                _storage.saveLandscapeReading(v);
-                _applyOrientation(v);
+            _DrawerTile(
+              icon: Icons.help_outline,
+              title: 'تعليمات الاستخدام والمساعدة',
+              onTap: () {
+                Navigator.pop(context);
+                _openUsageGuideSheet();
               },
             ),
-            SwitchListTile(
-              dense: true,
-              activeColor: const Color(0xFFE5C158),
-              secondary: const Icon(Icons.fullscreen, color: Color(0xFFE5C158), size: 20),
-              title: const Text('إخفاء شريط الهاتف العلوي', style: TextStyle(color: Colors.white, fontSize: 13)),
-              subtitle: const Text('إخفاء البطارية والتغطية والساعة أثناء القراءة', style: TextStyle(color: Colors.white60, fontSize: 11)),
-              value: _hideStatusBar,
-              onChanged: (v) {
-                setState(() => _hideStatusBar = v);
-                _storage.saveHideStatusBar(v);
-                _applySystemStatusBar(v);
-              },
-            ),
+            const SizedBox(height: 12),
           ],
+        ),
+      ),
+    );
+  }
+
+  void _openUsageGuideSheet() {
+    final isDark = _readingTheme == 'night';
+    final bgColor = isDark ? const Color(0xFF141917) : const Color(0xFFFDFBF6);
+    final cardColor = isDark ? const Color(0xFF1D2622) : Colors.white;
+    final titleColor = isDark ? const Color(0xFFE5C158) : const Color(0xFF0B3B2E);
+    final bodyColor = isDark ? Colors.white70 : const Color(0xFF2E3A35);
+
+    const sections = [
+      (
+        Icons.touch_app_outlined,
+        'تصفح المصحف والشريطين',
+        '• لمسة واحدة في وسط الصفحة لإظهار أو إخفاء الشريطين العلوي والسفلي (يختفيان تلقائياً بعد ثوانٍ لراحة القراءة).
+• يمكنك التبديل بين التمرير الأفقي والعمودي من أعلى لوحة الخيارات.
+• للخروج من التطبيق اضغط على زر الرجوع مرتين متتاليتين.',
+      ),
+      (
+        Icons.ads_click,
+        'التفاعل مع الآيات (الضغط المطوّل)',
+        '• اضغط مطولاً على أي آية في الصفحة لتحديدها وإظهار شريطها المختصر.
+• من الشريط يمكنك عرض أحكام التجويد للآية، نسخ نصها، كتابة ملاحظة تدبر، أو حفظ فاصل مرجعي ملون.',
+      ),
+      (
+        Icons.record_voice_over_outlined,
+        'التلاوة الصوتية (20 قارئاً)',
+        '• اضغط على «القراء» في الشريط السفلي لاختيار القارئ وضبط التكرار.
+• تُظلَّل الآية المقروءة تلقائياً باللون الذهبي أثناء التلاوة.
+• يمكنك تنزيل التلاوات للاستماع دون إنترنت من خيار «تنزيل التلاوات» في لوحة الخيارات.',
+      ),
+      (
+        Icons.menu_book_outlined,
+        'التفسير والمعاني والإعراب والتجويد',
+        '• اضغط على «التفسير والمعاني والإعراب» في الشريط السفلي لعرض التفسير المدمج دون إنترنت والتمرير السلس بين الآيات.
+• عند نسخ التفسير يُدرج نص الآية تلقائياً مع النص المنسوخ.
+• يمكنك تفعيل «عرض التفسير أسفل الصفحة» أو تنزيل كتب إضافية من مكتبة التفاسير في لوحة الخيارات.',
+      ),
+      (
+        Icons.compare_arrows,
+        'المتشابهات اللفظية',
+        '• اضغط على «المتشابهات» في الشريط السفلي لاختيار عرض متشابهات الآية المحددة فقط أو جميع الآيات المتشابهة في الصفحة الحالية.',
+      ),
+      (
+        Icons.search,
+        'البحث النصي والصوتي والموضوعي',
+        '• اضغط على أيقونة البحث في الشريط العلوي للبحث في نصوص الآيات مع عرض عدد مرات تكرار الكلمة وزر نسخ مباشر لكل نتيجة.
+• تختفي لوحة المفاتيح تلقائياً عند الضغط على زر البحث أو التمرير بين النتائج.
+• يدعم التطبيق البحث الصوتي (يعمل دون إنترنت عند توفر حزمة الصوت العربية بالجهاز) والبحث الموضوعي وبالمعنى.',
+      ),
+      (
+        Icons.brightness_6_outlined,
+        'الإضاءة والألوان وحفظ الإعدادات',
+        '• اضغط على أيقونة الشمس والهلال في الشريط العلوي لتغيير خلفية الصفحة (أبيض، كريمي، أخضر هادئ، ليلي) وضبط درجة السطوع.
+• تُحفظ جميع إعداداتك تلقائياً وتستمر معك حتى بعد إغلاق التطبيق وإعادة فتحه.',
+      ),
+      (
+        Icons.screen_rotation_outlined,
+        'التدوير التلقائي والملحقات المخطوطة',
+        '• من أعلى لوحة الخيارات يمكنك تفعيل التدوير التلقائي حسب اتجاه الهاتف، وإخفاء شريط الحالة العلوي، والتبديل بين نسخ المصحف.
+• يتضمن التطبيق دعاء ختم القرآن وأسماء الله الحسنى وملحقات المصحف بخط الكاتب بعد صفحة 604 ومن قائمة «دعاء الختم والملحقات».',
+      ),
+    ];
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: bgColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: DraggableScrollableSheet(
+          initialChildSize: 0.78,
+          minChildSize: 0.45,
+          maxChildSize: 0.94,
+          expand: false,
+          builder: (_, scrollController) => Column(
+            children: [
+              Container(
+                width: 42,
+                height: 4,
+                margin: const EdgeInsets.only(top: 10, bottom: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFD4AF37).withOpacity(0.6),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                decoration: const BoxDecoration(
+                  color: Color(0xFF0B3B2E),
+                  border: Border(bottom: BorderSide(color: Color(0xFFD4AF37), width: 1.5)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.help_outline, color: Color(0xFFE5C158), size: 22),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'تعليمات الاستخدام والمساعدة',
+                            style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            'دليل سريع للاستفادة من مزايا مصحف العابد',
+                            style: TextStyle(color: Color(0xFFE5C158), fontSize: 11.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, color: Colors.white),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView.separated(
+                  controller: scrollController,
+                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
+                  itemCount: sections.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                  itemBuilder: (_, idx) {
+                    final item = sections[idx];
+                    return Container(
+                      padding: const EdgeInsets.all(13),
+                      decoration: BoxDecoration(
+                        color: cardColor,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: const Color(0xFFD4AF37).withOpacity(isDark ? 0.28 : 0.4),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0B3B2E).withOpacity(isDark ? 0.85 : 0.1),
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: Icon(item.$1, color: titleColor, size: 19),
+                              ),
+                              const SizedBox(width: 9),
+                              Expanded(
+                                child: Text(
+                                  item.$2,
+                                  style: TextStyle(
+                                    color: titleColor,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            item.$3,
+                            style: TextStyle(
+                              color: bodyColor,
+                              fontSize: 13,
+                              height: 1.65,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -5741,21 +6078,28 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                         ),
                         IconButton(
                           padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
+                          constraints: const BoxConstraints(minWidth: 30, minHeight: 36),
+                          icon: const Icon(Icons.brightness_6_outlined, color: Color(0xFFE5C158), size: 20),
+                          tooltip: 'الإضاءة وألوان القراءة',
+                          onPressed: _openDisplayLightSheet,
+                        ),
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 30, minHeight: 36),
                           icon: const Icon(Icons.mic, color: Color(0xFFE5C158), size: 20),
                           tooltip: 'بحث صوتي',
                           onPressed: () => _openSearchSheet(startVoiceImmediately: true),
                         ),
                         IconButton(
                           padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
+                          constraints: const BoxConstraints(minWidth: 30, minHeight: 36),
                           icon: const Icon(Icons.search, color: Colors.white, size: 20),
                           tooltip: 'بحث',
                           onPressed: _openSearchSheet,
                         ),
                         IconButton(
                           padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
+                          constraints: const BoxConstraints(minWidth: 30, minHeight: 36),
                           icon: const Icon(Icons.bookmark, color: Color(0xFFE5C158), size: 20),
                           tooltip: 'الفواصل',
                           onPressed: () => _openBookmarksSheet(),

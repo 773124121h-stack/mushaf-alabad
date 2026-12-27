@@ -123,7 +123,7 @@ def detect_gold_banners(arr, x1, y1, x2, y2, max_banners=99):
     return sorted([(a, b) for _, a, b in cands[:max_banners]])
 
 
-def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
+def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines, expected_count=None):
     """Detect crimson-ringed dark-outlined Ayah rosettes strictly inside `lines` (never Basmalah/banners),
     including rosettes touching the left/right inner border (e.g. Al-Qiyamah 40, At-Tariq 3/10/17)."""
     if not lines:
@@ -202,6 +202,9 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
         center_white = (pgray[cy1:cy2, cx1:cx2] > 185).mean()
         if mx <= x1 + 2 or mx >= x2 - 2:
             continue
+        # Reject decorative red corner specks right at the top-right/top-left/bottom-right corners of the inner frame
+        if (mx > x2 - 14 or mx < x1 + 14) and (my < y1 + 14 or my > y2 - 10):
+            continue
         at_edge = (mx < x1 + 8) or (mx > x2 - 8)
         min_dark = 0.10 if at_edge else 0.07
         min_white = 0.12 if at_edge else 0.08
@@ -235,7 +238,99 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines):
         if best_li is not None:
             assigned.append((best_li, -mx, mx, my))
     assigned.sort()
-    return [(li, mx, my) for li, _, mx, my in assigned]
+    base = [(li, mx, my) for li, _, mx, my in assigned]
+
+    # Deficit-gated Pass 2: if a section is missing border-touching rosettes (e.g. Abasa 3/39/42, At-Tariq 5/10/17),
+    # scan each text line independently at the left/right inner border and recover ONLY up to `deficit` genuine rosettes.
+    if expected_count is not None and len(base) < expected_count:
+        deficit = expected_count - len(base)
+        border_cands = []
+        for side in ('left', 'right'):
+            if side == 'left':
+                bx1, bx2 = max(0, x1 - 18), min(W_img, x1 + 10)
+            else:
+                bx1, bx2 = max(0, x2 - 10), min(W_img, x2 + 18)
+            if bx2 - bx1 < 8:
+                continue
+            for li, (ly1, ly2) in enumerate(lines):
+                if side == 'left' and any(rli == li and rx <= x1 + 36 for rli, rx, ry in base):
+                    continue
+                if side == 'right' and any(rli == li and rx >= x2 - 36 for rli, rx, ry in base):
+                    continue
+                sy1, sy2 = max(y1, ly1 - 4), min(y2, ly2 + 4)
+                if sy2 - sy1 < 10:
+                    continue
+                sub_b = arr[sy1:sy2, bx1:bx2].astype(np.int16)
+                rb, gb, bb = sub_b[:, :, 0], sub_b[:, :, 1], sub_b[:, :, 2]
+                red_b = (rb > 80) & (rb - gb > 22) & (rb - bb > 22) & (gb < 155)
+                bh2, bw2 = (red_b.shape[0] // 2) * 2, (red_b.shape[1] // 2) * 2
+                if bh2 < 4 or bw2 < 4:
+                    continue
+                red_b2 = red_b[:bh2:2, :bw2:2] | red_b[1:bh2:2, :bw2:2] | red_b[:bh2:2, 1:bw2:2] | red_b[1:bh2:2, 1:bw2:2]
+                rhb, rwb = red_b2.shape
+                pad_b = np.pad(red_b2, 1, mode='constant', constant_values=False)
+                dil_b = (
+                    pad_b[:-2, :-2] | pad_b[:-2, 1:-1] | pad_b[:-2, 2:] |
+                    pad_b[1:-1, :-2] | pad_b[1:-1, 1:-1] | pad_b[1:-1, 2:] |
+                    pad_b[2:, :-2] | pad_b[2:, 1:-1] | pad_b[2:, 2:]
+                )
+                vis_b = np.zeros((rhb, rwb), dtype=np.bool_)
+                ysb, xsb = np.where(dil_b)
+                best_line_cand = None
+                for sy, sx in zip(ysb, xsb):
+                    if vis_b[sy, sx]:
+                        continue
+                    q = deque([(int(sy), int(sx))])
+                    vis_b[sy, sx] = True
+                    mnx = mxx = int(sx)
+                    mny = mxy = int(sy)
+                    cnt = 0
+                    while q:
+                        cy, cx = q.popleft()
+                        cnt += 1
+                        if cx < mnx: mnx = cx
+                        if cx > mxx: mxx = cx
+                        if cy < mny: mny = cy
+                        if cy > mxy: mxy = cy
+                        for ny in (cy - 1, cy, cy + 1):
+                            if 0 <= ny < rhb:
+                                for nx in (cx - 1, cx, cx + 1):
+                                    if 0 <= nx < rwb and dil_b[ny, nx] and not vis_b[ny, nx]:
+                                        vis_b[ny, nx] = True
+                                        q.append((ny, nx))
+                    bw = (mxx - mnx + 1) * 2
+                    bh = (mxy - mny + 1) * 2
+                    mx = bx1 + (mnx + mxx)
+                    my = sy1 + (mny + mxy)
+                    if side == 'left' and (mx > x1 + 5 or mx < x1 - 17):
+                        continue
+                    if side == 'right' and (mx < x2 - 5 or mx > x2 + 17):
+                        continue
+                    patch = arr[max(0, my - 22):min(H_img, my + 22), max(0, mx - 18):min(W_img, mx + 18)].astype(np.int16)
+                    if patch.size == 0:
+                        continue
+                    pr, pg, pb = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
+                    pgray = (pr + pg + pb) / 3.0
+                    green_m = float(((pg > 70) & (pg - pr > 18) & (pg - pb > 18)).mean())
+                    dark_m = float(((pgray < 85) & ((pr - pg) < 22)).mean())
+                    is_real = (
+                        (bh >= 32 and bw >= 12 and cnt >= 70 and green_m < 0.018 and dark_m >= 0.18) or
+                        (bh >= 18 and green_m < 0.006 and dark_m >= 0.22 and cnt >= 42)
+                    )
+                    if not is_real:
+                        continue
+                    score = float(cnt) * (1.5 if bh >= 32 else 1.0) * (1.0 - min(green_m * 35.0, 0.80))
+                    mx_clamped = float(max(mx, x1 + 2)) if side == 'left' else float(min(mx, x2 - 2))
+                    if best_line_cand is None or score > best_line_cand[0]:
+                        best_line_cand = (score, li, mx_clamped, float(my))
+                if best_line_cand is not None:
+                    border_cands.append(best_line_cand)
+        border_cands.sort(key=lambda t: -t[0])
+        for _, li, mx, my in border_cands[:deficit]:
+            base.append((li, mx, my))
+        base.sort(key=lambda t: (t[0], -t[1]))
+
+    return base
 
 def match_rosettes_dp(exp_ends, ros_positions, line_w):
     n = len(exp_ends)
@@ -243,9 +338,9 @@ def match_rosettes_dp(exp_ends, ros_positions, line_w):
     if n == 0 or m == 0:
         return {}
 
-    max_err = line_w * 0.95
-    skip_ayah_penalty = max_err * 1.05
-    skip_ros_penalty = max_err * (0.95 if m <= n else 0.35)
+    max_err = line_w * (1.65 if m == n else 0.95)
+    skip_ayah_penalty = max_err * (1.20 if m == n else 1.05)
+    skip_ros_penalty = max_err * (1.20 if m == n else (0.95 if m <= n else 0.35))
 
     INF = 1e12
     dp = [[INF] * (m + 1) for _ in range(n + 1)]
@@ -437,14 +532,14 @@ def build_rasm_special(page_num, ayahs, arr, x1, y1, x2, y2, w, h):
 
     if page_num == 208:
         lines = all_rows[1:]
-        ros = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines)
+        ros = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines, expected_count=len(ayahs))
         return layout_section(ayahs, lines, ros, x1, x2, w, h, arr=arr)
 
     if page_num == 531:
         grp1 = [a for a in ayahs if a["s"] == 54]
         grp2 = [a for a in ayahs if a["s"] == 55]
         lines1 = all_rows[0:4]
-        ros1 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines1)
+        ros1 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines1, expected_count=len(grp1))
         out1, sn1 = layout_section(grp1, lines1, ros1, x1, x2, w, h, arr=arr)
         cy1, cy2 = all_rows[6][0], all_rows[7][1]
         iw = x2 - x1
@@ -454,7 +549,7 @@ def build_rasm_special(page_num, ayahs, arr, x1, y1, x2, y2, w, h):
             {"s": 55, "a": 3, "r": [_rect(x1, cy1, x1 + iw * 0.34, cy2)]},
         ]
         lines2 = all_rows[8:15]
-        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2)
+        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2, expected_count=len(grp2) - 3)
         out2, sn2 = layout_section(grp2[3:], lines2, ros2, x1, x2, w, h, arr=arr)
         return out1 + out_art + out2, sn1 + 3 + sn2
 
@@ -462,12 +557,12 @@ def build_rasm_special(page_num, ayahs, arr, x1, y1, x2, y2, w, h):
         grp1 = [a for a in ayahs if a["s"] == 67]
         grp2 = [a for a in ayahs if a["s"] == 68]
         lines1 = all_rows[0:4]
-        ros1 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines1)
+        ros1 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines1, expected_count=len(grp1))
         out1, sn1 = layout_section(grp1, lines1, ros1, x1, x2, w, h, arr=arr)
         cy1, cy2 = all_rows[6][0], all_rows[7][1]
         out_art = [{"s": 68, "a": 1, "r": [_rect(x1, cy1, x2, cy2)]}]
         lines2 = all_rows[8:15]
-        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2)
+        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2, expected_count=len(grp2) - 1)
         out2, sn2 = layout_section(grp2[1:], lines2, ros2, x1, x2, w, h, arr=arr)
         return out1 + out_art + out2, sn1 + 1 + sn2
 
@@ -476,7 +571,7 @@ def build_rasm_special(page_num, ayahs, arr, x1, y1, x2, y2, w, h):
         grp2 = [a for a in ayahs if a["s"] == 49]
         out1 = [{"s": 48, "a": grp1[0]["a"], "r": [_rect(x1, all_rows[r][0], x2, all_rows[r][1]) for r in range(0, 6)]}]
         lines2 = all_rows[8:15]
-        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2)
+        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2, expected_count=len(grp2))
         out2, sn2 = layout_section(grp2, lines2, ros2, x1, x2, w, h, arr=arr)
         return out1 + out2, 1 + sn2
 
@@ -484,12 +579,12 @@ def build_rasm_special(page_num, ayahs, arr, x1, y1, x2, y2, w, h):
         grp1 = [a for a in ayahs if a["s"] == 19]
         grp2 = [a for a in ayahs if a["s"] == 20]
         lines1 = all_rows[0:4]
-        ros1 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines1)
+        ros1 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines1, expected_count=len(grp1))
         out1, sn1 = layout_section(grp1, lines1, ros1, x1, x2, w, h, arr=arr)
         iw = x2 - x1
         out_art = [{"s": 20, "a": 1, "r": [_rect(x1 + iw * 0.20, all_rows[6][0], x1 + iw * 0.80, all_rows[6][1])]}]
         lines2 = all_rows[7:15]
-        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2)
+        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2, expected_count=len(grp2) - 1)
         out2, sn2 = layout_section(grp2[1:], lines2, ros2, x1, x2, w, h, arr=arr)
         return out1 + out_art + out2, sn1 + 1 + sn2
 
@@ -500,7 +595,7 @@ def build_rasm_special(page_num, ayahs, arr, x1, y1, x2, y2, w, h):
         iw = x2 - x1
         out_art = [{"s": 36, "a": 1, "r": [_rect(x1 + iw * 0.28, all_rows[6][0], x1 + iw * 0.72, all_rows[7][0] + int(step * 0.35))]}]
         lines2 = all_rows[7:15]
-        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2)
+        ros2 = detect_ayah_rosettes(arr, x1, y1, x2, y2, lines2, expected_count=len(grp2) - 1)
         out2, sn2 = layout_section(grp2[1:], lines2, ros2, x1, x2, w, h, arr=arr)
         return out1 + out_art + out2, 1 + sn2
 
@@ -597,7 +692,7 @@ def build_rects_for_page(page_num, ayahs, img_path, is_rasm=False, next_page_sta
         out = []
         snapped_total = 0
         for grp, sec_lines in zip(surah_groups, row_sections):
-            sec_ros = detect_ayah_rosettes(arr, x1, y1, x2, y2, sec_lines) if arr is not None else []
+            sec_ros = detect_ayah_rosettes(arr, x1, y1, x2, y2, sec_lines, expected_count=len(grp)) if arr is not None else []
             if page_num in (1, 2) and sec_ros:
                 # Filter out the bottom-right red decorative corner flower inside the opening frame
                 sec_ros = [r for r in sec_ros if not (r[0] == len(sec_lines) - 1 and r[1] > x2 - (x2 - x1) * 0.15)]
@@ -610,7 +705,7 @@ def build_rects_for_page(page_num, ayahs, img_path, is_rasm=False, next_page_sta
     flat_lines = [r for sec in row_sections for r in sec]
     if len(flat_lines) < 2:
         flat_lines = all_rows
-    rosettes = detect_ayah_rosettes(arr, x1, y1, x2, y2, flat_lines) if arr is not None else []
+    rosettes = detect_ayah_rosettes(arr, x1, y1, x2, y2, flat_lines, expected_count=len(ayahs)) if arr is not None else []
     out, snapped = layout_section(ayahs, flat_lines, rosettes, x1, x2, w, h, arr=arr)
     return out, box_norm, snapped, len(ayahs)
 

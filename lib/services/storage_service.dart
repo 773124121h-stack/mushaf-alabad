@@ -261,6 +261,8 @@ class StorageService {
     required bool mutashabihatMode,
     required String irabId,
     required String gharibId,
+    bool? landscapeReading,
+    bool? hideStatusBar,
   }) async {
     final p = await SharedPreferences.getInstance();
     await Future.wait([
@@ -284,6 +286,8 @@ class StorageService {
       p.setBool(_kMutashabihatMode, mutashabihatMode),
       p.setString(_kIrabId, irabId),
       p.setString(_kGharibId, gharibId),
+      if (landscapeReading != null) p.setBool(_kLandscapeReading, landscapeReading),
+      if (hideStatusBar != null) p.setBool(_kHideStatusBar, hideStatusBar),
     ]);
   }
 
