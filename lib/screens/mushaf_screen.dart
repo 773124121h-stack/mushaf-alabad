@@ -53,6 +53,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   double _lastContinuousPageExtent = 0.0;
   bool _adjustingContinuousResize = false;
   int? _previousPage;
+  Timer? _previousPageTimer;
   Map<int, int> _surahReadCounts = {};
   int _lastTrackedSurah = 0;
   Timer? _autoScrollTimer;
@@ -372,6 +373,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     _audio.dispose();
     _scrollAudioDebounce?.cancel();
     _barsAutoHideTimer?.cancel();
+    _previousPageTimer?.cancel();
     _autoScrollTimer?.cancel();
     _continuousScroll.dispose();
     _pageController.dispose();
@@ -405,9 +407,14 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
 
   void _goToPage(int page, {bool recordPrevious = true}) {
     final target = page.clamp(1, 604);
-    if (recordPrevious && target != _currentPage && _appendixIndex == -1) {
+    if (recordPrevious && (target - _currentPage).abs() >= 2 && _appendixIndex == -1) {
+      _previousPageTimer?.cancel();
       _previousPage = _currentPage;
+      _previousPageTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted) setState(() => _previousPage = null);
+      });
     } else if (!recordPrevious) {
+      _previousPageTimer?.cancel();
       _previousPage = null;
     }
     if (_appendixIndex != -1) setState(() => _appendixIndex = -1);
@@ -6142,7 +6149,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                             const SizedBox(width: 6),
                             InkWell(
                               borderRadius: BorderRadius.circular(12),
-                              onTap: () => setState(() => _previousPage = null),
+                              onTap: () { _previousPageTimer?.cancel(); setState(() => _previousPage = null); },
                               child: const Padding(
                                 padding: EdgeInsets.all(2),
                                 child: Icon(Icons.close, color: Colors.white70, size: 16),
