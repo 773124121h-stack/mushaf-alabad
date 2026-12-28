@@ -238,7 +238,14 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines, expected_count=None):
         if best_li is not None:
             assigned.append((best_li, -mx, mx, my))
     assigned.sort()
-    base = [(li, mx, my) for li, _, mx, my in assigned]
+    raw_base = [(li, mx, my) for li, _, mx, my in assigned]
+    # Filter out fake adjacent marks right to the left of a real rosette on the same line
+    # (e.g. crimson Rub' al-Hizb ۞ stars at dx=40..56px or split left-border specks at dx=30..45px)
+    base = []
+    for li, mx, my in raw_base:
+        if base and base[-1][0] == li and (base[-1][1] - mx) <= 58.0:
+            continue
+        base.append((li, mx, my))
 
     # Deficit-gated Pass 2: if a section is missing border-touching rosettes (e.g. Abasa 3/39/42, At-Tariq 5/10/17),
     # scan each text line independently at the left/right inner border and recover ONLY up to `deficit` genuine rosettes.
@@ -247,12 +254,14 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines, expected_count=None):
         border_cands = []
         for side in ('left', 'right'):
             if side == 'left':
-                bx1, bx2 = max(0, x1 - 18), min(W_img, x1 + 10)
+                bx1, bx2 = max(0, x1 - 40), min(W_img, x1 + 10)
             else:
                 bx1, bx2 = max(0, x2 - 10), min(W_img, x2 + 18)
             if bx2 - bx1 < 8:
                 continue
             for li, (ly1, ly2) in enumerate(lines):
+                if side == 'right' and li == 0:
+                    continue
                 if side == 'left' and any(rli == li and rx <= x1 + 36 for rli, rx, ry in base):
                     continue
                 if side == 'right' and any(rli == li and rx >= x2 - 36 for rli, rx, ry in base):
@@ -302,7 +311,7 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines, expected_count=None):
                     bh = (mxy - mny + 1) * 2
                     mx = bx1 + (mnx + mxx)
                     my = sy1 + (mny + mxy)
-                    if side == 'left' and (mx > x1 + 5 or mx < x1 - 17):
+                    if side == 'left' and (mx > x1 + 5 or mx < x1 - 38):
                         continue
                     if side == 'right' and (mx < x2 - 5 or mx > x2 + 17):
                         continue
@@ -325,9 +334,21 @@ def detect_ayah_rosettes(arr, x1, y1, x2, y2, lines, expected_count=None):
                         best_line_cand = (score, li, mx_clamped, float(my))
                 if best_line_cand is not None:
                     border_cands.append(best_line_cand)
-        border_cands.sort(key=lambda t: -t[0])
-        for _, li, mx, my in border_cands[:deficit]:
+        # Prefer left-border candidates, especially on the last line of the section (where a missing final rosette like p584:46 / p597:19 sits)
+        last_li = len(lines) - 1
+        border_cands.sort(key=lambda t: -(
+            t[0]
+            * (1.8 if t[2] < (x1 + x2) / 2.0 else 0.7)
+            * (2.5 if (t[1] == last_li and t[2] < (x1 + x2) / 2.0) else 1.0)
+        ))
+        added = 0
+        for _, li, mx, my in border_cands:
+            if added >= deficit:
+                break
+            if any(b_li == li and abs(b_mx - mx) <= 58.0 for b_li, b_mx, _ in base):
+                continue
             base.append((li, mx, my))
+            added += 1
         base.sort(key=lambda t: (t[0], -t[1]))
 
     return base
@@ -451,18 +472,59 @@ def layout_section(ayahs, lines, rosettes, x1, x2, w, h, arr=None):
         pos = max(12.0, min(total_w, pos))
         ros_positions.append(pos)
 
+    def _spans_plausible(m_dict):
+        prev_p = 0.0
+        for ii in range(len(ayahs)):
+            if ii not in m_dict:
+                continue
+            cur_p = ros_positions[m_dict[ii]]
+            exp_len = exp_ends[ii] - (exp_ends[ii - 1] if ii > 0 else 0.0)
+            act_len = cur_p - prev_p
+            if exp_len >= 0.22 * line_w and act_len < 0.26 * exp_len:
+                return False
+            if exp_len >= 0.22 * line_w and act_len > 2.6 * exp_len and len(ayahs) > 2:
+                return False
+            prev_p = cur_p
+        return True
+
     n_a = len(ayahs)
     m_r = len(rosettes)
-    if m_r == n_a:
+    if m_r == n_a and _spans_plausible({i: i for i in range(n_a)}):
         matches = {i: i for i in range(n_a)}
     elif m_r == n_a - 1 and m_r > 0 and ros_positions[-1] < total_w - 0.22 * line_w:
         max_dev = max(abs(ros_positions[i] - exp_ends[i]) for i in range(m_r))
-        if max_dev <= line_w * 1.45:
-            matches = {i: i for i in range(m_r)}
+        cand = {i: i for i in range(m_r)}
+        if max_dev <= line_w * 1.45 and _spans_plausible(cand):
+            matches = cand
         else:
             matches = match_rosettes_dp(exp_ends, ros_positions, line_w)
     else:
         matches = match_rosettes_dp(exp_ends, ros_positions, line_w)
+
+    # Guard against any remaining false rosette crushing an ayah into a tiny sliver (accounting for line-wrap snap)
+    dropped_r = set()
+    for _ in range(5):
+        bad_ai = None
+        prev_p = 0.0
+        for ii in sorted(matches.keys()):
+            cur_p = ros_positions[matches[ii]]
+            exp_len = exp_ends[ii] - (exp_ends[ii - 1] if ii > 0 else 0.0)
+            eff_start = prev_p
+            rem_p = line_w - (eff_start % line_w)
+            if eff_start > 0.0 and rem_p < 28.0 and eff_start + rem_p < total_w:
+                eff_start += rem_p
+            act_len = cur_p - eff_start
+            if act_len < 36.0 or (exp_len >= 0.20 * line_w and act_len < 0.25 * exp_len):
+                bad_ai = ii
+                break
+            prev_p = cur_p
+        if bad_ai is None:
+            break
+        dropped_r.add(matches[bad_ai])
+        filtered_pos = [pos for idx_r, pos in enumerate(ros_positions) if idx_r not in dropped_r]
+        idx_map = [idx_r for idx_r in range(len(ros_positions)) if idx_r not in dropped_r]
+        sub_m = match_rosettes_dp(exp_ends, filtered_pos, line_w)
+        matches = {k: idx_map[v] for k, v in sub_m.items()}
 
     n = len(ayahs)
     final_ends = [0.0] * n
@@ -480,7 +542,9 @@ def layout_section(ayahs, lines, rosettes, x1, x2, w, h, arr=None):
             next_pos = final_ends[ai]
             end_i = ai - 1
         if end_i >= prev_idx + 1:
-            seg_chars = sum(lengths[prev_idx + 1: end_i + 1])
+            # Include lengths[ai] when ai < n because ayahs prev_idx+1..ai ALL share [prev_pos, next_pos]!
+            seg_end_excl = (ai + 1) if ai < n else n
+            seg_chars = sum(lengths[prev_idx + 1: seg_end_excl])
             cur = prev_pos
             span_avail = max(10.0, next_pos - prev_pos)
             for k in range(prev_idx + 1, end_i + 1):

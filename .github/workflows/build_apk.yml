@@ -67,6 +67,7 @@ jobs:
           with open(path, "w", encoding="utf-8") as f:
               f.write(txt)
           PY
+          python3 scripts/patch_android_orientation.py
           python3 scripts/setup_android_icons.py
 
       - name: Build LITE Fast-Test APK (~22MB - reads local phone pages!)

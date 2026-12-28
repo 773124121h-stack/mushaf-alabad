@@ -7,13 +7,16 @@ import 'package:path_provider/path_provider.dart';
 
 /// إحداثيات الإطار الخارجي الدقيقة المقاسة لكل صفحة ملحقة (صفر هوامش بيضاء - ملء الشاشة بالكامل)
 const Map<String, Rect> kExtraOuterBoxes = {
+  'pdf_003.webp': Rect.fromLTRB(0.0, 0.0, 1.0, 1.0),
+  'pdf_004.webp': Rect.fromLTRB(0.0, 0.0, 1.0, 1.0),
+  'pdf_005.webp': Rect.fromLTRB(0.0, 0.0, 1.0, 1.0),
   'pdf_610.webp': Rect.fromLTRB(0.1230, 0.0878, 0.8760, 0.9044),
   'pdf_611.webp': Rect.fromLTRB(0.1260, 0.0942, 0.8770, 0.9101),
   'pdf_612.webp': Rect.fromLTRB(0.1240, 0.0871, 0.8770, 0.9044),
-  'pdf_616.webp': Rect.fromLTRB(0.1220, 0.0844, 0.8920, 0.9163),
-  'pdf_613.webp': Rect.fromLTRB(0.1240, 0.0885, 0.8770, 0.9036),
   'pdf_614.webp': Rect.fromLTRB(0.1280, 0.0936, 0.8800, 0.9107),
   'pdf_615.webp': Rect.fromLTRB(0.1080, 0.0225, 0.8820, 0.9107),
+  'pdf_613.webp': Rect.fromLTRB(0.1240, 0.0885, 0.8770, 0.9036),
+  'pdf_616.webp': Rect.fromLTRB(0.1220, 0.0844, 0.8920, 0.9163),
 };
 
 /// ترقيم صفحات الملاحق بالحروف الأبجدية (مثل ترقيم صفحات المصحف لكن بالحروف لتمييزها عن الـ 604 صفحة)
@@ -21,10 +24,10 @@ const Map<String, String> kExtraPageLetters = {
   'pdf_610.webp': 'أ',
   'pdf_611.webp': 'ب',
   'pdf_612.webp': 'ج',
-  'pdf_616.webp': 'د',
-  'pdf_613.webp': 'هـ',
-  'pdf_614.webp': 'و',
-  'pdf_615.webp': 'ز',
+  'pdf_613.webp': 'د',
+  'pdf_614.webp': 'هـ',
+  'pdf_615.webp': 'و',
+  'pdf_616.webp': 'ز',
 };
 
 Widget _buildCroppedExtraWithLetterBadge(Widget img, String fileName, {required bool isNight}) {

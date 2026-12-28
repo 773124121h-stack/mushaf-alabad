@@ -72,10 +72,10 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     (file: 'pdf_610.webp', title: 'دعاء ختم القرآن الكريم (١/٢)'),
     (file: 'pdf_611.webp', title: 'دعاء ختم القرآن الكريم (٢/٢)'),
     (file: 'pdf_612.webp', title: 'أسماء الله الحسنى'),
-    (file: 'pdf_616.webp', title: 'التعريف بمصحف العابد (١/٢)'),
-    (file: 'pdf_613.webp', title: 'التعريف بمصحف العابد (٢/٢)'),
+    (file: 'pdf_613.webp', title: 'التعريف برواية المصحف'),
     (file: 'pdf_614.webp', title: 'اصطلاحات الضبط وعلامات الوقف'),
     (file: 'pdf_615.webp', title: 'فهرس أسماء السور'),
+    (file: 'pdf_616.webp', title: 'التعريف بمصحف العابد وكاتبه'),
   ];
   int _appendixIndex = -1; // -1 = صفحة قرآن (1..604)، 0..6 = ملحق بعد سورة الناس دون احتسابه ضمن صفحات المصحف
 
@@ -899,18 +899,18 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     );
   }
 
-  void _applyOrientation(bool allowAutoRotate) {
+  static const MethodChannel _orientationChannel =
+      MethodChannel('com.alabad.mushaf/orientation');
+
+  Future<void> _applyOrientation(bool enableSensorAutoRotate) async {
     if (kIsWeb) return;
-    if (allowAutoRotate) {
-      SystemChrome.setPreferredOrientations([
-        DeviceOrientation.portraitUp,
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
-    } else {
-      SystemChrome.setPreferredOrientations([
-        DeviceOrientation.portraitUp,
-      ]);
+    try {
+      await _orientationChannel.invokeMethod('setSensorAutoRotate', {
+        'enabled': enableSensorAutoRotate,
+      });
+    } catch (_) {
+      // Fallback على المنصات الأخرى: يترك التحكم لإعدادات النظام
+      SystemChrome.setPreferredOrientations([]);
     }
   }
 
@@ -3946,8 +3946,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               dense: true,
               activeColor: const Color(0xFFE5C158),
               secondary: const Icon(Icons.screen_rotation, color: Color(0xFFE5C158), size: 20),
-              title: const Text('التدوير التلقائي (أفقي وعمودي)', style: TextStyle(color: Colors.white, fontSize: 13)),
-              subtitle: const Text('يدور المصحف تلقائياً مع اتجاه الهاتف عند التفعيل', style: TextStyle(color: Colors.white60, fontSize: 11)),
+              title: const Text('التدوير التلقائي للشاشة', style: TextStyle(color: Colors.white, fontSize: 13)),
+              subtitle: const Text('يدور تلقائياً (عمودي / أفقي) حسب إمالة الهاتف حتى لو كان التدوير مقفلاً في النظام', style: TextStyle(color: Colors.white60, fontSize: 11)),
               value: _landscapeReading,
               onChanged: (v) {
                 setState(() => _landscapeReading = v);
@@ -4115,13 +4115,17 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                       ),
                     );
                   }),
+                  _DrawerTile(icon: Icons.auto_stories_outlined, title: 'غلاف ومقدمات المصحف (بخط الكاتب)', onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => HandwrittenExtraScreen(title: 'غلاف ومقدمات مصحف العابد', fileNames: const ['pdf_003.webp', 'pdf_004.webp', 'pdf_005.webp'], readingTheme: _readingTheme)));
+                  }),
                   _DrawerTile(icon: Icons.auto_awesome, title: 'أسماء الله الحسنى (بخط الكاتب)', onTap: () {
                     Navigator.pop(context);
                     Navigator.push(context, MaterialPageRoute(builder: (_) => HandwrittenExtraScreen(title: 'أسماء الله الحسنى', fileNames: const ['pdf_612.webp'], readingTheme: _readingTheme)));
                   }),
-                  _DrawerTile(icon: Icons.info_outline, title: 'تعريف بمصحف العابد وروايته', onTap: () {
+                  _DrawerTile(icon: Icons.menu_book_outlined, title: 'التعريف برواية المصحف', onTap: () {
                     Navigator.pop(context);
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => HandwrittenExtraScreen(title: 'تعريف بمصحف العابد وروايته', fileNames: const ['pdf_616.webp', 'pdf_613.webp'], readingTheme: _readingTheme)));
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => HandwrittenExtraScreen(title: 'التعريف برواية المصحف', fileNames: const ['pdf_613.webp'], readingTheme: _readingTheme)));
                   }),
                   _DrawerTile(icon: Icons.rule, title: 'اصطلاحات الضبط وعلامات الوقف', onTap: () {
                     Navigator.pop(context);
@@ -4130,6 +4134,10 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                   _DrawerTile(icon: Icons.list_alt, title: 'فهرس السور المصوّر (بخط الكاتب)', onTap: () {
                     Navigator.pop(context);
                     Navigator.push(context, MaterialPageRoute(builder: (_) => HandwrittenExtraScreen(title: 'فهرس أسماء السور والمكي والمدني', fileNames: const ['pdf_615.webp'], readingTheme: _readingTheme)));
+                  }),
+                  _DrawerTile(icon: Icons.info_outline, title: 'التعريف بمصحف العابد وكاتبه', onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => HandwrittenExtraScreen(title: 'التعريف بمصحف العابد وكاتبه', fileNames: const ['pdf_616.webp'], readingTheme: _readingTheme)));
                   }),
                   _DrawerTile(icon: Icons.favorite_outline, title: 'فضل قراءة القرآن', onTap: () {
                     Navigator.pop(context);
@@ -4249,7 +4257,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       (
         Icons.screen_rotation_outlined,
         'التدوير التلقائي والملحقات المخطوطة',
-        '• من أعلى لوحة الخيارات يمكنك تفعيل التدوير التلقائي حسب اتجاه الهاتف، وإخفاء شريط الحالة العلوي، والتبديل بين نسخ المصحف.\n• يتضمن التطبيق دعاء ختم القرآن وأسماء الله الحسنى وملحقات المصحف بخط الكاتب بعد صفحة 604 ومن قائمة «دعاء الختم والملحقات».',
+        '• من أعلى لوحة الخيارات يمكنك تفعيل التدوير التلقائي بحساس الهاتف (عمودي وأفقي حتى لو كان التدوير مقفلاً في النظام)، وإخفاء شريط الحالة العلوي، والتبديل بين نسخ المصحف.\n• يتضمن التطبيق دعاء ختم القرآن وأسماء الله الحسنى وملحقات المصحف بخط الكاتب بعد صفحة 604 ومن قائمة «دعاء الختم والملحقات».',
       ),
     ];
 
@@ -5351,13 +5359,16 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
 
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
-        child: Padding(
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 22),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
             children: [
               Container(
                 width: double.infinity,
@@ -5416,6 +5427,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 ],
               ),
             ],
+            ),
           ),
         ),
       ),

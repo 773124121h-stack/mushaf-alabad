@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/mushaf_screen.dart';
 
 void main() {
@@ -43,15 +44,31 @@ class _MushafLaunchHost extends StatefulWidget {
 }
 
 class _MushafLaunchHostState extends State<_MushafLaunchHost> {
+  static const _kSplashToggleKey = 'mushaf_splash_cover_toggle';
   bool _fadingOut = false;
   bool _removed = false;
+  String _coverAsset = 'assets/extras/pdf_003.webp';
   Timer? _hideTimer;
   Timer? _removeTimer;
 
   @override
   void initState() {
     super.initState();
+    _pickAlternatingCover();
     _hideTimer = Timer(const Duration(seconds: 2), _dismissSplash);
+  }
+
+  Future<void> _pickAlternatingCover() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final idx = prefs.getInt(_kSplashToggleKey) ?? 0;
+      await prefs.setInt(_kSplashToggleKey, (idx + 1) % 2);
+      if (mounted) {
+        setState(() {
+          _coverAsset = idx == 0 ? 'assets/extras/pdf_003.webp' : 'assets/extras/pdf_004.webp';
+        });
+      }
+    } catch (_) {}
   }
 
   void _dismissSplash() {
@@ -68,6 +85,59 @@ class _MushafLaunchHostState extends State<_MushafLaunchHost> {
     _hideTimer?.cancel();
     _removeTimer?.cancel();
     super.dispose();
+  }
+
+  Widget _buildFallbackCard(double cardW) {
+    return Container(
+      color: const Color(0x6606231B),
+      alignment: Alignment.center,
+      child: Container(
+        width: cardW,
+        padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+        decoration: BoxDecoration(
+          color: const Color(0xF20B3B2E),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: const Color(0xFFD4AF37), width: 1.8),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(17),
+              child: Image.asset(
+                'assets/icon.png',
+                width: 136,
+                height: 136,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const Icon(Icons.menu_book, color: Color(0xFFE5C158), size: 56),
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'مصحف العابد',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Color(0xFFE5C158),
+                fontSize: 25,
+                fontWeight: FontWeight.bold,
+                decoration: TextDecoration.none,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'بقلم عابد بن عبدالله الأشول',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 15.5,
+                fontWeight: FontWeight.w500,
+                decoration: TextDecoration.none,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -91,79 +161,14 @@ class _MushafLaunchHostState extends State<_MushafLaunchHost> {
                   child: Directionality(
                     textDirection: TextDirection.rtl,
                     child: Container(
-                      color: const Color(0x6606231B),
-                      alignment: Alignment.center,
-                      child: Container(
-                        width: cardW,
-                        padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
-                        decoration: BoxDecoration(
-                          color: const Color(0xF20B3B2E),
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: const Color(0xFFD4AF37), width: 1.8),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x88000000),
-                              blurRadius: 24,
-                              offset: Offset(0, 10),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(3),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(color: const Color(0xCCD4AF37), width: 1.5),
-                              ),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(17),
-                                child: Image.asset(
-                                  'assets/icon.png',
-                                  width: 140,
-                                  height: 140,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => Container(
-                                    width: 140,
-                                    height: 140,
-                                    color: const Color(0xFF06231B),
-                                    alignment: Alignment.center,
-                                    child: const Icon(Icons.menu_book, color: Color(0xFFE5C158), size: 56),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            const Text(
-                              'مصحف العابد',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: Color(0xFFE5C158),
-                                fontSize: 25,
-                                fontWeight: FontWeight.bold,
-                                letterSpacing: 0.3,
-                                decoration: TextDecoration.none,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Container(
-                              width: 76,
-                              height: 1.4,
-                              color: const Color(0x99D4AF37),
-                            ),
-                            const SizedBox(height: 8),
-                            const Text(
-                              'بقلم عابد بن عبدالله الأشول',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 16.5,
-                                fontWeight: FontWeight.w600,
-                                decoration: TextDecoration.none,
-                              ),
-                            ),
-                          ],
+                      color: const Color(0xFFFAF6EB),
+                      child: SafeArea(
+                        child: Image.asset(
+                          _coverAsset,
+                          width: double.infinity,
+                          height: double.infinity,
+                          fit: BoxFit.fill,
+                          errorBuilder: (_, __, ___) => _buildFallbackCard(cardW),
                         ),
                       ),
                     ),
