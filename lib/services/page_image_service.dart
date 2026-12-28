@@ -98,6 +98,36 @@ class PageImageService {
     return count;
   }
 
+  int countOfflinePlainPages() {
+    if (kIsWeb) return 0;
+    if (_plainCacheDirPath == null) return 0;
+    int count = 0;
+    for (final p in kPlainVariantPages) {
+      final f = File('$_plainCacheDirPath/${_fileName(p)}');
+      if (f.existsSync()) count++;
+    }
+    return count;
+  }
+
+  Future<void> downloadPlainVariantPages({required void Function(int done, int total) onProgress}) async {
+    if (kIsWeb) return;
+    if (_plainCacheDirPath == null) await init();
+    _cancelAllDownload = false;
+    final pages = kPlainVariantPages.toList()..sort();
+    final total = pages.length;
+    int done = 0;
+    for (final p in pages) {
+      if (_cancelAllDownload) break;
+      final name = _fileName(p);
+      final target = File('$_plainCacheDirPath/$name');
+      if (!await target.exists()) {
+        await _resolvePlainVariant(p);
+      }
+      done++;
+      onProgress(done, total);
+    }
+  }
+
   void cancelDownloadAll() {
     _cancelAllDownload = true;
   }

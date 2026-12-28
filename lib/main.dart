@@ -55,7 +55,7 @@ class _MushafLaunchHostState extends State<_MushafLaunchHost> {
   void initState() {
     super.initState();
     _pickAlternatingCover();
-    _hideTimer = Timer(const Duration(seconds: 2), _dismissSplash);
+    _hideTimer = Timer(const Duration(seconds: 3), _dismissSplash);
   }
 
   Future<void> _pickAlternatingCover() async {

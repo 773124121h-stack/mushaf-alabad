@@ -50,6 +50,11 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   bool _usePlainEdition = false; // التبديل بين مصحف العابد بدون رسم (افتراضي) وبالرسم
   Timer? _barsAutoHideTimer;
   final ScrollController _continuousScroll = ScrollController();
+  double _lastContinuousPageExtent = 0.0;
+  bool _adjustingContinuousResize = false;
+  int? _previousPage;
+  Map<int, int> _surahReadCounts = {};
+  int _lastTrackedSurah = 0;
   Timer? _autoScrollTimer;
   bool _autoScrolling = false;
   double _autoScrollSpeed = 1.5; // pixels per tick
@@ -237,6 +242,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       _selectedGharibId = savedGharib.isEmpty ? 'builtin.gharib' : savedGharib;
       _bookmarks = bms;
       _ayahNotes = notes;
+      _lastTrackedSurah = surahForPage(_currentPage).number;
       _loadPageMeta(_currentPage);
       _selectedAyah = restoredAyah;
       _ready = true;
@@ -244,6 +250,9 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     _applyOrientation(_landscapeReading);
     _applySystemStatusBar(_hideStatusBar);
     _storage.recordTodayReading();
+    _storage.getSurahReadCounts().then((m) {
+      if (mounted) setState(() => _surahReadCounts = m);
+    });
     _checkStartupTools();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -386,8 +395,21 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     return w * (_hideBorder ? 1.585 : 1.525);
   }
 
-  void _goToPage(int page) {
+  void _recordSurahVisit(int page) {
+    final sNum = surahForPage(page).number;
+    if (sNum == _lastTrackedSurah) return;
+    _lastTrackedSurah = sNum;
+    _surahReadCounts[sNum] = (_surahReadCounts[sNum] ?? 0) + 1;
+    _storage.saveSurahReadCounts(_surahReadCounts);
+  }
+
+  void _goToPage(int page, {bool recordPrevious = true}) {
     final target = page.clamp(1, 604);
+    if (recordPrevious && target != _currentPage && _appendixIndex == -1) {
+      _previousPage = _currentPage;
+    } else if (!recordPrevious) {
+      _previousPage = null;
+    }
     if (_appendixIndex != -1) setState(() => _appendixIndex = -1);
     if (_scrollMode == 'vertical_continuous') {
       final pageHeight = _continuousPageExtent(context);
@@ -436,6 +458,22 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   }
 
   void _onPageChanged(int index) {
+    final totalWithAppendices = 604 + _kMushafAppendices.length;
+    if (index >= totalWithAppendices) {
+      // الالتفاف التلقائي للأمام بعد آخر ملحق لبدء ختمة جديدة من الفاتحة (صفحة 1)
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _goToPage(1, recordPrevious: false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('بداية ختمة جديدة — تقبّل الله منكم', textAlign: TextAlign.center),
+            duration: Duration(seconds: 3),
+            backgroundColor: Color(0xFF0B3B2E),
+          ),
+        );
+      });
+      return;
+    }
     if (index >= 604) {
       final appIdx = (index - 604).clamp(0, _kMushafAppendices.length - 1);
       setState(() {
@@ -461,6 +499,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       }
     });
     _storage.saveLastPage(page);
+    _recordSurahVisit(page);
     if (!wasProgrammatic) {
       _lastAyahSurah = 0;
       _lastAyahNum = 0;
@@ -2718,39 +2757,67 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
 
   void _openPagesDownloadDialog() {
     bool downloading = false;
+    bool downloadingPlain = false;
     int done = PageImageService.instance.countOfflinePages();
+    final int plainTotal = PageImageService.kPlainVariantPages.length;
+    int plainDone = PageImageService.instance.countOfflinePlainPages();
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) {
+          final busy = downloading || downloadingPlain;
           return Directionality(
             textDirection: TextDirection.rtl,
             child: AlertDialog(
-              title: const Text('تنزيل صفحات المصحف (604 صفحة)'),
+              title: const Text('تنزيل صفحات المصحف (دون نت)'),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('الصفحات المتوفرة دون إنترنت حالياً: $done / 604'),
-                  const SizedBox(height: 10),
+                  Text('المصحف الأساسي (بدون رسم): $done / 604'),
+                  const SizedBox(height: 6),
                   LinearProgressIndicator(value: done / 604.0, color: const Color(0xFF0B3B2E)),
+                  const SizedBox(height: 14),
+                  Text('صفحات الرسم فقط (لا يعيد تحميل البقية): $plainDone / $plainTotal'),
+                  const SizedBox(height: 6),
+                  LinearProgressIndicator(
+                    value: plainTotal > 0 ? plainDone / plainTotal : 1.0,
+                    color: const Color(0xFFD4AF37),
+                  ),
                   const SizedBox(height: 8),
                   const Text(
-                    'يمكنك التوقف في أي وقت واستكمال التنزيل لاحقاً دون إعادة ما تم حفظه.',
-                    style: TextStyle(fontSize: 12, color: Colors.black54),
+                    'عند تنزيل نسخة الرسم يتم تحميل الصفحات الـ 17 التي تحتوي على رسم فقط، بينما تُقرأ بقية الصفحات من النسخة المحفوظة دون إعادة تنزيل.',
+                    style: TextStyle(fontSize: 11.5, color: Colors.black54),
                   ),
                 ],
               ),
               actions: [
                 TextButton(
                   onPressed: () {
-                    if (downloading) PageImageService.instance.cancelDownloadAll();
+                    if (busy) PageImageService.instance.cancelDownloadAll();
                     Navigator.pop(ctx);
                   },
-                  child: Text(downloading ? 'إيقاف وإغلاق' : 'إغلاق'),
+                  child: Text(busy ? 'إيقاف وإغلاق' : 'إغلاق'),
                 ),
-                if (!downloading && done < 604)
+                if (!busy && plainDone < plainTotal)
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF0B3B2E),
+                      side: const BorderSide(color: Color(0xFFD4AF37)),
+                    ),
+                    onPressed: () async {
+                      setD(() => downloadingPlain = true);
+                      await PageImageService.instance.downloadPlainVariantPages(
+                        onProgress: (d, t) {
+                          if (ctx.mounted) setD(() => plainDone = d);
+                        },
+                      );
+                      if (ctx.mounted) setD(() => downloadingPlain = false);
+                    },
+                    child: const Text('تنزيل صفحات الرسم (17)'),
+                  ),
+                if (!busy && done < 604)
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B3B2E), foregroundColor: Colors.white),
                     onPressed: () async {
@@ -2762,7 +2829,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                       );
                       if (ctx.mounted) setD(() => downloading = false);
                     },
-                    child: const Text('بدء التنزيل'),
+                    child: const Text('تنزيل الأساسي (604)'),
                   ),
               ],
             ),
@@ -3597,6 +3664,52 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                   ),
                 ),
                 const Divider(height: 1),
+                if (tab == 0 && _surahReadCounts.isNotEmpty)
+                  Builder(
+                    builder: (_) {
+                      final topEntries = _surahReadCounts.entries.toList()
+                        ..sort((a, b) => b.value.compareTo(a.value));
+                      final top5 = topEntries.take(5).toList();
+                      return Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'الأكثر قراءة لديك:',
+                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0B3B2E)),
+                            ),
+                            const SizedBox(height: 4),
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  for (final e in top5)
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 6),
+                                      child: ActionChip(
+                                        visualDensity: VisualDensity.compact,
+                                        backgroundColor: const Color(0xFF0B3B2E).withOpacity(0.08),
+                                        side: const BorderSide(color: Color(0xFFD4AF37), width: 0.8),
+                                        label: Text(
+                                          '${kSurahs[e.key - 1].name} (ص ${kSurahs[e.key - 1].startPage})',
+                                          style: const TextStyle(fontSize: 11.5, color: Color(0xFF0B3B2E), fontWeight: FontWeight.w600),
+                                        ),
+                                        onPressed: () {
+                                          Navigator.pop(ctx);
+                                          _goToPage(kSurahs[e.key - 1].startPage);
+                                        },
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 if (tab == 0)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
@@ -3887,27 +4000,56 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               ],
             ),
             const Divider(color: Color(0x33FFFFFF)),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Text('طريقة تمرير الصفحات:', style: TextStyle(color: Color(0xFFE5C158), fontSize: 12.5, fontWeight: FontWeight.bold)),
+            // ── الأكثر استخداماً يومياً (مباشرة بعد الفهرس) ──
+            _DrawerTile(icon: Icons.bookmark, title: 'العلامات المرجعية الملونة', onTap: () { Navigator.pop(context); _openBookmarksSheet(); }),
+            _DrawerTile(icon: Icons.edit_note, title: 'مفكرة التدبر والملاحظات (${_ayahNotes.length})', onTap: () { Navigator.pop(context); _openAllNotesSheet(); }),
+            _DrawerTile(icon: Icons.record_voice_over, title: 'اختيار القارئ والتكرار', onTap: () { Navigator.pop(context); _openReciterSheet(); }),
+            _DrawerTile(
+              icon: Icons.splitscreen,
+              title: _splitTafsirMode ? 'إغلاق الشاشة المقسومة للتفسير' : 'عرض التفسير أسفل الصفحة',
+              onTap: () {
+                Navigator.pop(context);
+                setState(() => _splitTafsirMode = !_splitTafsirMode);
+                _storage.saveSplitTafsirMode(_splitTafsirMode);
+                _persistAllState();
+              },
             ),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                _ThemeChip(label: 'يمين - يسار', selected: _scrollMode == 'horizontal', onTap: () { _setScrollMode('horizontal'); _persistAllState(); }),
-                _ThemeChip(label: 'عمودي صفحات', selected: _scrollMode == 'vertical_page', onTap: () { _setScrollMode('vertical_page'); _persistAllState(); }),
-                _ThemeChip(label: 'عمودي متصل', selected: _scrollMode == 'vertical_continuous', onTap: () { _setScrollMode('vertical_continuous'); _persistAllState(); }),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            const Divider(color: Color(0x33FFFFFF)),
+            // ── 1. إعدادات العرض والقراءة (بدون الخلفية والسطوع لوجودهما في الشريط العلوي) ──
+            Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                childrenPadding: const EdgeInsets.only(right: 8, left: 8, bottom: 6),
+                leading: const Icon(Icons.tune, color: Color(0xFFE5C158), size: 20),
+                iconColor: const Color(0xFFE5C158),
+                collapsedIconColor: const Color(0xFFE5C158),
+                title: const Text('إعدادات العرض والقراءة', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
                 children: [
-                  const Text('نسخة المصحف:', style: TextStyle(color: Color(0xFFE5C158), fontSize: 12.5, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 5),
+                  const Align(
+                    alignment: Alignment.centerRight,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                      child: Text('طريقة تمرير الصفحات:', style: TextStyle(color: Color(0xFFE5C158), fontSize: 12.5, fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      _ThemeChip(label: 'يمين - يسار', selected: _scrollMode == 'horizontal', onTap: () { _setScrollMode('horizontal'); _persistAllState(); }),
+                      _ThemeChip(label: 'عمودي صفحات', selected: _scrollMode == 'vertical_page', onTap: () { _setScrollMode('vertical_page'); _persistAllState(); }),
+                      _ThemeChip(label: 'عمودي متصل', selected: _scrollMode == 'vertical_continuous', onTap: () { _setScrollMode('vertical_continuous'); _persistAllState(); }),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  const Align(
+                    alignment: Alignment.centerRight,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                      child: Text('نسخة المصحف:', style: TextStyle(color: Color(0xFFE5C158), fontSize: 12.5, fontWeight: FontWeight.bold)),
+                    ),
+                  ),
                   Wrap(
                     spacing: 8,
                     children: [
@@ -3939,152 +4081,51 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                       ),
                     ],
                   ),
-                ],
-              ),
-            ),
-            SwitchListTile(
-              dense: true,
-              activeColor: const Color(0xFFE5C158),
-              secondary: const Icon(Icons.screen_rotation, color: Color(0xFFE5C158), size: 20),
-              title: const Text('التدوير التلقائي للشاشة', style: TextStyle(color: Colors.white, fontSize: 13)),
-              subtitle: const Text('يدور تلقائياً (عمودي / أفقي) حسب إمالة الهاتف حتى لو كان التدوير مقفلاً في النظام', style: TextStyle(color: Colors.white60, fontSize: 11)),
-              value: _landscapeReading,
-              onChanged: (v) {
-                setState(() => _landscapeReading = v);
-                _storage.saveLandscapeReading(v);
-                _applyOrientation(v);
-                _persistAllState();
-              },
-            ),
-            SwitchListTile(
-              dense: true,
-              activeColor: const Color(0xFFE5C158),
-              secondary: const Icon(Icons.fullscreen, color: Color(0xFFE5C158), size: 20),
-              title: const Text('إخفاء شريط الهاتف العلوي', style: TextStyle(color: Colors.white, fontSize: 13)),
-              subtitle: const Text('إخفاء البطارية والتغطية والساعة أثناء القراءة', style: TextStyle(color: Colors.white60, fontSize: 11)),
-              value: _hideStatusBar,
-              onChanged: (v) {
-                setState(() => _hideStatusBar = v);
-                _storage.saveHideStatusBar(v);
-                _applySystemStatusBar(v);
-                _persistAllState();
-              },
-            ),
-            const Divider(color: Color(0x33FFFFFF)),
-            _DrawerTile(icon: Icons.search, title: 'بحث في نصوص الآيات', onTap: () { Navigator.pop(context); _openSearchSheet(); }),
-            _DrawerTile(icon: Icons.mic, title: 'البحث الصوتي (سورة أو آية)', onTap: () { Navigator.pop(context); _openSearchSheet(startVoiceImmediately: true); }),
-            _DrawerTile(icon: Icons.auto_awesome_outlined, title: 'البحث الموضوعي وبالمعنى (دون نت)', onTap: () { Navigator.pop(context); _openSearchSheet(initialMode: 2); }),
-            _DrawerTile(icon: Icons.color_lens_outlined, title: 'دليل أحكام التجويد', onTap: () {
-              Navigator.pop(context);
-              Navigator.push(context, MaterialPageRoute(builder: (_) => TajweedScreen(initialPage: _currentPage, readingTheme: _readingTheme, initialTab: 1)));
-            }),
-            _DrawerTile(icon: Icons.library_books, title: 'مكتبة التفاسير والمعاني والإعراب وتنزيلها', onTap: () {
-              Navigator.pop(context);
-              _openTafsirLibrary();
-            }),
-            _DrawerTile(
-              icon: Icons.compare_arrows,
-              title: _mutashabihatMode ? 'إيقاف تظليل المتشابهات على المصحف ✓' : 'تظليل المتشابهات على المصحف (وحي)',
-              onTap: () {
-                Navigator.pop(context);
-                _toggleMutashabihatMode();
-              },
-            ),
-            _DrawerTile(icon: Icons.event_repeat, title: 'خطط الختمة والورد اليومي', onTap: () { Navigator.pop(context); _openKhatmahScreen(); }),
-            _DrawerTile(icon: Icons.edit_note, title: 'مفكرة التدبر والملاحظات (${_ayahNotes.length})', onTap: () { Navigator.pop(context); _openAllNotesSheet(); }),
-            _DrawerTile(icon: Icons.article_outlined, title: 'بطاقة معلومات السورة الحالية', onTap: () { Navigator.pop(context); _openSurahInfoSheet(surah); }),
-            _DrawerTile(icon: Icons.bookmark, title: 'العلامات المرجعية الملونة', onTap: () { Navigator.pop(context); _openBookmarksSheet(); }),
-            _DrawerTile(icon: Icons.splitscreen, title: _splitTafsirMode ? 'إغلاق الشاشة المقسومة للتفسير' : 'عرض التفسير أسفل الصفحة', onTap: () {
-              Navigator.pop(context);
-              setState(() => _splitTafsirMode = !_splitTafsirMode);
-              _storage.saveSplitTafsirMode(_splitTafsirMode);
-              _persistAllState();
-            }),
-            const Divider(color: Color(0x33FFFFFF)),
-            _DrawerTile(icon: Icons.share, title: 'مشاركة الصفحة القرآنية كصورة', onTap: () {
-              Navigator.pop(context);
-              _shareCurrentPage();
-            }),
-            _DrawerTile(icon: Icons.record_voice_over, title: 'اختيار القارئ والتكرار', onTap: () { Navigator.pop(context); _openReciterSheet(); }),
-            _DrawerTile(icon: Icons.download_for_offline, title: 'تنزيل التلاوات (من سورة إلى سورة)', onTap: () {
-              Navigator.pop(context);
-              Navigator.push(context, MaterialPageRoute(builder: (_) => AudioDownloadScreen(audioService: _audio, currentSurah: surahForPage(_currentPage).number)));
-            }),
-            if (!PageImageService.instance.isBundledOffline)
-              _DrawerTile(
-                icon: Icons.cloud_download,
-                title: 'تنزيل صفحات المصحف (دون نت)',
-                onTap: () {
-                  Navigator.pop(context);
-                  _openPagesDownloadDialog();
-                },
-              ),
-            Theme(
-              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-              child: ExpansionTile(
-                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-                childrenPadding: const EdgeInsets.only(right: 12, bottom: 4),
-                leading: const Icon(Icons.auto_awesome_outlined, color: Color(0xFFE5C158), size: 20),
-                iconColor: const Color(0xFFE5C158),
-                collapsedIconColor: const Color(0xFFE5C158),
-                title: const Text('أدوات الورد والحفظ والمشاركة', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
-                children: [
-                  _DrawerTile(
-                    icon: _hifzMaskMode ? Icons.visibility_off : Icons.school,
-                    title: _hifzMaskMode ? 'إنهاء وضع الحفظ ✓' : 'وضع الحفظ (إخفاء الآيات + لقّني)',
-                    onTap: () {
-                      Navigator.pop(context);
-                      setState(() {
-                        _hifzMaskMode = !_hifzMaskMode;
-                        if (_hifzMaskMode) _mutashabihatMode = false;
-                        _tasmeeHintText = '';
-                        _tasmeeHintWordCount = 0;
-                        _revealedAyahKeys.clear();
-                        _selectedAyah = null;
-                      });
-                      _storage.saveHifzMaskMode(_hifzMaskMode);
-                      if (_hifzMaskMode) _storage.saveMutashabihatMode(false);
+                  const SizedBox(height: 4),
+                  SwitchListTile(
+                    dense: true,
+                    activeColor: const Color(0xFFE5C158),
+                    secondary: const Icon(Icons.screen_rotation, color: Color(0xFFE5C158), size: 19),
+                    title: const Text('التدوير التلقائي للشاشة', style: TextStyle(color: Colors.white, fontSize: 13)),
+                    subtitle: const Text('عمودي / أفقي بحساس الهاتف حتى لو كان التدوير مقفلاً في النظام', style: TextStyle(color: Colors.white60, fontSize: 11)),
+                    value: _landscapeReading,
+                    onChanged: (v) {
+                      setState(() => _landscapeReading = v);
+                      _storage.saveLandscapeReading(v);
+                      _applyOrientation(v);
+                      _persistAllState();
                     },
                   ),
-                  _DrawerTile(
-                    icon: Icons.notifications_active_outlined,
-                    title: 'تذكير الورد اليومي والجمعة (اختياري)',
-                    onTap: () {
-                      Navigator.pop(context);
-                      _openWirdReminderDialog();
+                  SwitchListTile(
+                    dense: true,
+                    activeColor: const Color(0xFFE5C158),
+                    secondary: const Icon(Icons.fullscreen, color: Color(0xFFE5C158), size: 19),
+                    title: const Text('إخفاء شريط الهاتف العلوي', style: TextStyle(color: Colors.white, fontSize: 13)),
+                    subtitle: const Text('إخفاء البطارية والتغطية والساعة أثناء القراءة', style: TextStyle(color: Colors.white60, fontSize: 11)),
+                    value: _hideStatusBar,
+                    onChanged: (v) {
+                      setState(() => _hideStatusBar = v);
+                      _storage.saveHideStatusBar(v);
+                      _applySystemStatusBar(v);
+                      _persistAllState();
                     },
                   ),
-                  _DrawerTile(
-                    icon: Icons.repeat_one_outlined,
-                    title: 'التكرار للحفظ بالمقطع (من آية إلى آية)',
-                    onTap: () {
-                      Navigator.pop(context);
-                      _openHifzRangeRepeatSheet();
-                    },
-                  ),
-                  _DrawerTile(
-                    icon: Icons.wb_sunny_outlined,
-                    title: 'بطاقة آية اليوم',
-                    onTap: () {
-                      Navigator.pop(context);
-                      _openDailyAyahDialog();
-                    },
-                  ),
-                  _DrawerTile(
-                    icon: Icons.calendar_month,
-                    title: 'متابعة الختمة المرئية وسجل القراءة',
-                    onTap: () async {
-                      Navigator.pop(context);
-                      final jumpPage = await Navigator.push<int>(
-                        context,
-                        MaterialPageRoute(builder: (_) => KhatmahScreen(currentPage: _currentPage, readingTheme: _readingTheme)),
-                      );
-                      if (jumpPage != null && mounted) _goToPage(jumpPage);
+                  SwitchListTile(
+                    dense: true,
+                    activeColor: const Color(0xFFE5C158),
+                    secondary: const Icon(Icons.bookmark_border, color: Color(0xFFE5C158), size: 19),
+                    title: const Text('شريطة الوجه الأيمن / الأيسر', style: TextStyle(color: Colors.white, fontSize: 13)),
+                    value: _showSideRibbon,
+                    onChanged: (v) {
+                      setState(() => _showSideRibbon = v);
+                      _storage.saveShowRibbon(v);
+                      _persistAllState();
                     },
                   ),
                 ],
               ),
             ),
+            // ── 2. دعاء الختم والملحقات (بخط الكاتب) ──
             Theme(
               data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
               child: ExpansionTile(
@@ -4146,52 +4187,140 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 ],
               ),
             ),
-            const Divider(color: Color(0x33FFFFFF)),
-            SwitchListTile(
-              dense: true,
-              activeColor: const Color(0xFFE5C158),
-              title: const Text('شريطة الوجه الأيمن / الأيسر', style: TextStyle(color: Colors.white, fontSize: 13)),
-              value: _showSideRibbon,
-              onChanged: (v) {
-                setState(() => _showSideRibbon = v);
-                _storage.saveShowRibbon(v);
-                _persistAllState();
-              },
-            ),
-            const Divider(color: Color(0x33FFFFFF)),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Text('خلفية الصفحة:', style: TextStyle(color: Color(0xFFE5C158), fontSize: 13)),
-            ),
-            Wrap(
-              spacing: 6,
-              children: [
-                _ThemeChip(label: 'أبيض', selected: _readingTheme == 'day', onTap: () => _setTheme('day')),
-                _ThemeChip(label: 'كريمي', selected: _readingTheme == 'sepia', onTap: () => _setTheme('sepia')),
-                _ThemeChip(label: 'أخضر هادئ', selected: _readingTheme == 'mint', onTap: () => _setTheme('mint')),
-                _ThemeChip(label: 'ليلي', selected: _readingTheme == 'night', onTap: () => _setTheme('night')),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Row(
+            // ── 3. التفسير والتجويد والبحث الموضوعي ──
+            Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                childrenPadding: const EdgeInsets.only(right: 12, bottom: 4),
+                leading: const Icon(Icons.menu_book_outlined, color: Color(0xFFE5C158), size: 20),
+                iconColor: const Color(0xFFE5C158),
+                collapsedIconColor: const Color(0xFFE5C158),
+                title: const Text('التفسير والتجويد والبحث الموضوعي', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
                 children: [
-                  const Icon(Icons.brightness_6, color: Color(0xFFE5C158), size: 18),
-                  const SizedBox(width: 8),
-                  const Text('سطوع الشاشة', style: TextStyle(color: Colors.white, fontSize: 13)),
-                  Expanded(
-                    child: Slider(
-                      value: _brightness,
-                      min: 0.3,
-                      max: 1.0,
-                      activeColor: const Color(0xFFE5C158),
-                      onChanged: (v) {
-                        setState(() => _brightness = v);
-                        _storage.saveBrightness(v);
+                  _DrawerTile(icon: Icons.library_books, title: 'مكتبة التفاسير والمعاني والإعراب وتنزيلها', onTap: () {
+                    Navigator.pop(context);
+                    _openTafsirLibrary();
+                  }),
+                  _DrawerTile(icon: Icons.color_lens_outlined, title: 'دليل أحكام التجويد', onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => TajweedScreen(initialPage: _currentPage, readingTheme: _readingTheme, initialTab: 1)));
+                  }),
+                  _DrawerTile(
+                    icon: Icons.compare_arrows,
+                    title: _mutashabihatMode ? 'إيقاف تظليل المتشابهات على المصحف ✓' : 'تظليل المتشابهات على المصحف (وحي)',
+                    onTap: () {
+                      Navigator.pop(context);
+                      _toggleMutashabihatMode();
+                    },
+                  ),
+                  _DrawerTile(icon: Icons.auto_awesome_outlined, title: 'البحث الموضوعي وبالمعنى (دون نت)', onTap: () {
+                    Navigator.pop(context);
+                    _openSearchSheet(initialMode: 2);
+                  }),
+                  _DrawerTile(icon: Icons.mosque_outlined, title: 'مواضع سجدات التلاوة (15)', onTap: () {
+                    Navigator.pop(context);
+                    _openSajdahsSheet();
+                  }),
+                ],
+              ),
+            ),
+            // ── 4. الختمة والحفظ والمشاركة ──
+            Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                childrenPadding: const EdgeInsets.only(right: 12, bottom: 4),
+                leading: const Icon(Icons.auto_awesome_outlined, color: Color(0xFFE5C158), size: 20),
+                iconColor: const Color(0xFFE5C158),
+                collapsedIconColor: const Color(0xFFE5C158),
+                title: const Text('الختمة والحفظ والمشاركة', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+                children: [
+                  _DrawerTile(icon: Icons.event_repeat, title: 'خطط الختمة والورد اليومي', onTap: () { Navigator.pop(context); _openKhatmahScreen(); }),
+                  _DrawerTile(
+                    icon: Icons.calendar_month,
+                    title: 'متابعة الختمة المرئية وسجل القراءة',
+                    onTap: () async {
+                      Navigator.pop(context);
+                      final jumpPage = await Navigator.push<int>(
+                        context,
+                        MaterialPageRoute(builder: (_) => KhatmahScreen(currentPage: _currentPage, readingTheme: _readingTheme)),
+                      );
+                      if (jumpPage != null && mounted) _goToPage(jumpPage);
+                    },
+                  ),
+                  _DrawerTile(
+                    icon: _hifzMaskMode ? Icons.visibility_off : Icons.school,
+                    title: _hifzMaskMode ? 'إنهاء وضع الحفظ ✓' : 'وضع الحفظ (إخفاء الآيات + لقّني)',
+                    onTap: () {
+                      Navigator.pop(context);
+                      setState(() {
+                        _hifzMaskMode = !_hifzMaskMode;
+                        if (_hifzMaskMode) _mutashabihatMode = false;
+                        _tasmeeHintText = '';
+                        _tasmeeHintWordCount = 0;
+                        _revealedAyahKeys.clear();
+                        _selectedAyah = null;
+                      });
+                      _storage.saveHifzMaskMode(_hifzMaskMode);
+                      if (_hifzMaskMode) _storage.saveMutashabihatMode(false);
+                    },
+                  ),
+                  _DrawerTile(
+                    icon: Icons.repeat_one_outlined,
+                    title: 'التكرار للحفظ بالمقطع (من آية إلى آية)',
+                    onTap: () {
+                      Navigator.pop(context);
+                      _openHifzRangeRepeatSheet();
+                    },
+                  ),
+                  _DrawerTile(
+                    icon: Icons.notifications_active_outlined,
+                    title: 'تذكير الورد اليومي والجمعة (اختياري)',
+                    onTap: () {
+                      Navigator.pop(context);
+                      _openWirdReminderDialog();
+                    },
+                  ),
+                  _DrawerTile(
+                    icon: Icons.wb_sunny_outlined,
+                    title: 'بطاقة آية اليوم',
+                    onTap: () {
+                      Navigator.pop(context);
+                      _openDailyAyahDialog();
+                    },
+                  ),
+                  _DrawerTile(icon: Icons.share, title: 'مشاركة الصفحة القرآنية كصورة', onTap: () {
+                    Navigator.pop(context);
+                    _shareCurrentPage();
+                  }),
+                ],
+              ),
+            ),
+            // ── 5. التنزيلات (دون إنترنت) ──
+            Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                childrenPadding: const EdgeInsets.only(right: 12, bottom: 4),
+                leading: const Icon(Icons.download_for_offline_outlined, color: Color(0xFFE5C158), size: 20),
+                iconColor: const Color(0xFFE5C158),
+                collapsedIconColor: const Color(0xFFE5C158),
+                title: const Text('التنزيلات (دون إنترنت)', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+                children: [
+                  _DrawerTile(icon: Icons.download_for_offline, title: 'تنزيل التلاوات (من سورة إلى سورة)', onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => AudioDownloadScreen(audioService: _audio, currentSurah: surahForPage(_currentPage).number)));
+                  }),
+                  if (!PageImageService.instance.isBundledOffline)
+                    _DrawerTile(
+                      icon: Icons.cloud_download,
+                      title: 'تنزيل صفحات المصحف (دون نت)',
+                      onTap: () {
+                        Navigator.pop(context);
+                        _openPagesDownloadDialog();
                       },
                     ),
-                  ),
                 ],
               ),
             ),
@@ -4211,6 +4340,117 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     );
   }
 
+  void _openSajdahsSheet() {
+    const sajdahs = [
+      (1, 'الأعراف', 206, 176),
+      (2, 'الرعد', 15, 251),
+      (3, 'النحل', 50, 272),
+      (4, 'الإسراء', 109, 293),
+      (5, 'مريم', 58, 309),
+      (6, 'الحج', 18, 334),
+      (7, 'الحج', 77, 341),
+      (8, 'الفرقان', 60, 365),
+      (9, 'النمل', 26, 379),
+      (10, 'السجدة', 15, 416),
+      (11, 'ص', 24, 454),
+      (12, 'فصلت', 38, 480),
+      (13, 'النجم', 62, 528),
+      (14, 'الانشقاق', 21, 589),
+      (15, 'العلق', 19, 597),
+    ];
+    final isDark = _readingTheme == 'night';
+    final bgColor = isDark ? const Color(0xFF141917) : const Color(0xFFFDFBF6);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: bgColor,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: DraggableScrollableSheet(
+          initialChildSize: 0.72,
+          minChildSize: 0.45,
+          maxChildSize: 0.92,
+          expand: false,
+          builder: (_, sc) => Column(
+            children: [
+              Container(
+                width: 42,
+                height: 4,
+                margin: const EdgeInsets.only(top: 10, bottom: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFD4AF37).withOpacity(0.6),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                decoration: const BoxDecoration(
+                  color: Color(0xFF0B3B2E),
+                  border: Border(bottom: BorderSide(color: Color(0xFFD4AF37), width: 1.5)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.mosque_outlined, color: Color(0xFFE5C158), size: 22),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        'مواضع سجدات التلاوة (15)',
+                        style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, color: Colors.white),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView.separated(
+                  controller: sc,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  itemCount: sajdahs.length,
+                  separatorBuilder: (_, __) => Divider(height: 1, color: isDark ? Colors.white12 : Colors.black12),
+                  itemBuilder: (_, i) {
+                    final s = sajdahs[i];
+                    return ListTile(
+                      dense: true,
+                      leading: CircleAvatar(
+                        radius: 15,
+                        backgroundColor: const Color(0xFF0B3B2E),
+                        child: Text('${s.$1}', style: const TextStyle(color: Color(0xFFE5C158), fontSize: 11.5, fontWeight: FontWeight.bold)),
+                      ),
+                      title: Text(
+                        'سورة ${s.$2} — الآية ${s.$3}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                          color: isDark ? Colors.white : const Color(0xFF1A2420),
+                        ),
+                      ),
+                      trailing: Text(
+                        'ص ${s.$4}',
+                        style: TextStyle(
+                          color: isDark ? const Color(0xFFE5C158) : const Color(0xFF0B3B2E),
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _goToPage(s.$4);
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openUsageGuideSheet() {
     final isDark = _readingTheme == 'night';
     final bgColor = isDark ? const Color(0xFF141917) : const Color(0xFFFDFBF6);
@@ -4220,24 +4460,39 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
 
     const sections = [
       (
+        Icons.auto_stories,
+        'نبذة عن إعداد مصحف العابد',
+        'كُتب «مصحف العابد» كاملاً بخط اليد بالرسم العثماني على رواية حفص عن عاصم، بقلم الخطاط عابد بن عبد الله بن علي بن عبد الله الأشول، خلال الفترة من 15 صفر 1443هـ (23 سبتمبر 2021م) حتى 5 رمضان 1444هـ (27 مارس 2023م)، في 604 صفحات مطابقة لترقيم مصحف المدينة النبوية.\nوجرى إعداده رقمياً بعناية للحفاظ على جمال الخط اليدوي وتناسق الإطار، مع ربط آياته بالتلاوة الصوتية والتفسير والمعاني والإعراب والتجويد والمتشابهات، وإلحاق دعاء الختم وملحقات المصحف بخط الكاتب نفسه.\n\nإعداد وتطوير: إتقان للتقنية',
+      ),
+      (
         Icons.touch_app_outlined,
         'تصفح المصحف والشريطين',
-        '• لمسة واحدة في وسط الصفحة لإظهار أو إخفاء الشريطين العلوي والسفلي (يختفيان تلقائياً بعد ثوانٍ لراحة القراءة).\n• يمكنك التبديل بين التمرير الأفقي والعمودي من أعلى لوحة الخيارات.\n• للخروج من التطبيق اضغط على زر الرجوع مرتين متتاليتين.',
+        '• لمسة واحدة في وسط الصفحة لإظهار أو إخفاء الشريطين العلوي والسفلي (يختفيان تلقائياً بعد ثوانٍ لراحة القراءة).\n• يمكنك التبديل بين التمرير الأفقي والعمودي من قسم «إعدادات العرض والقراءة» في القائمة الجانبية.\n• للخروج من التطبيق اضغط على زر الرجوع مرتين متتاليتين.',
       ),
       (
         Icons.ads_click,
-        'التفاعل مع الآيات (الضغط المطوّل)',
-        '• اضغط مطولاً على أي آية في الصفحة لتحديدها وإظهار شريطها المختصر.\n• من الشريط يمكنك عرض أحكام التجويد للآية، نسخ نصها، كتابة ملاحظة تدبر، أو حفظ فاصل مرجعي ملون.',
+        'التفاعل مع الآيات ومعلومات السورة',
+        '• اضغط مطولاً على أي آية في الصفحة لتحديدها وإظهار شريطها المختصر (التجويد، النسخ، كتابة ملاحظة تدبر، أو حفظ فاصل مرجعي ملون).\n• اضغط على اسم السورة (ⓘ) في الشريط العلوي لعرض بطاقة معلومات السورة كاملة (مكية/مدنية، عدد الآيات، والصفحات).',
       ),
       (
         Icons.record_voice_over_outlined,
         'التلاوة الصوتية (20 قارئاً)',
-        '• اضغط على «القراء» في الشريط السفلي لاختيار القارئ وضبط التكرار.\n• تُظلَّل الآية المقروءة تلقائياً باللون الذهبي أثناء التلاوة.\n• يمكنك تنزيل التلاوات للاستماع دون إنترنت من خيار «تنزيل التلاوات» في لوحة الخيارات.',
+        '• اضغط على «القراء» في الشريط السفلي أو «اختيار القارئ والتكرار» في القائمة الجانبية لاختيار القارئ وضبط التكرار.\n• تُظلَّل الآية المقروءة تلقائياً باللون الذهبي أثناء التلاوة.',
       ),
       (
         Icons.menu_book_outlined,
         'التفسير والمعاني والإعراب والتجويد',
-        '• اضغط على «التفسير والمعاني والإعراب» في الشريط السفلي لعرض التفسير المدمج دون إنترنت والتمرير السلس بين الآيات.\n• عند نسخ التفسير يُدرج نص الآية تلقائياً مع النص المنسوخ.\n• يمكنك تفعيل «عرض التفسير أسفل الصفحة» أو تنزيل كتب إضافية من مكتبة التفاسير في لوحة الخيارات.',
+        '• اضغط على «التفسير والمعاني والإعراب» في الشريط السفلي لعرض التفسير المدمج دون إنترنت والتمرير السلس بين الآيات.\n• عند نسخ التفسير يُدرج نص الآية تلقائياً مع النص المنسوخ.\n• يمكنك تفعيل «عرض التفسير أسفل الصفحة» من القائمة الجانبية أو تنزيل كتب إضافية من «مكتبة التفاسير».',
+      ),
+      (
+        Icons.school_outlined,
+        'وضع الحفظ والتسميع («لقّني») والتكرار',
+        '• من قسم «الختمة والحفظ والمشاركة» يمكنك تفعيل «وضع الحفظ» لإخفاء نصوص الآيات ومراجعتها مع ميزة «لقّني» للكشف التدريجي.\n• يمكنك تحديد مقطع من آية إلى آية وتكراره صوتياً لتثبيت الحفظ.',
+      ),
+      (
+        Icons.event_repeat,
+        'الختمة، الورد اليومي، والفواصل والملاحظات',
+        '• خطّط ختمتك وتابع سجل قراءتك اليومي وفعّل تذكير الورد اليومي وسورة الكهف يوم الجمعة من قسم «الختمة والحفظ والمشاركة».\n• احفظ فواصلك المرجعية الملونة ودوّن خواطرك في «مفكرة التدبر والملاحظات»، وشارك أي صفحة قرآنية كصورة.',
       ),
       (
         Icons.compare_arrows,
@@ -4247,7 +4502,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       (
         Icons.search,
         'البحث النصي والصوتي والموضوعي',
-        '• اضغط على أيقونة البحث في الشريط العلوي للبحث في نصوص الآيات مع عرض عدد مرات تكرار الكلمة وزر نسخ مباشر لكل نتيجة.\n• تختفي لوحة المفاتيح تلقائياً عند الضغط على زر البحث أو التمرير بين النتائج.\n• يدعم التطبيق البحث الصوتي (يعمل دون إنترنت عند توفر حزمة الصوت العربية بالجهاز) والبحث الموضوعي وبالمعنى.',
+        '• اضغط على أيقونة البحث أو الميكروفون في الشريط العلوي للبحث النصي (دون إنترنت) والصوتي (يتطلب اتصال إنترنت) مع عرض عدد مرات تكرار الكلمة وزر نسخ مباشر لكل نتيجة.\n• للبحث الموضوعي وبالمعنى دون إنترنت افتحه من قسم «التفسير والتجويد والبحث الموضوعي».',
       ),
       (
         Icons.brightness_6_outlined,
@@ -4255,9 +4510,14 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
         '• اضغط على أيقونة الشمس والهلال في الشريط العلوي لتغيير خلفية الصفحة (أبيض، كريمي، أخضر هادئ، ليلي) وضبط درجة السطوع.\n• تُحفظ جميع إعداداتك تلقائياً وتستمر معك حتى بعد إغلاق التطبيق وإعادة فتحه.',
       ),
       (
+        Icons.download_for_offline_outlined,
+        'العمل دون إنترنت (التنزيلات)',
+        '• التفسير والمعاني والإعراب والتجويد والبحث النصي والموضوعي تعمل دون إنترنت تلقائياً.\n• من قسم «التنزيلات (دون إنترنت)» يمكنك تنزيل التلاوات الصوتية (من سورة إلى سورة) أو صفحات المصحف للاستغناء عن الإنترنت بالكامل.',
+      ),
+      (
         Icons.screen_rotation_outlined,
         'التدوير التلقائي والملحقات المخطوطة',
-        '• من أعلى لوحة الخيارات يمكنك تفعيل التدوير التلقائي بحساس الهاتف (عمودي وأفقي حتى لو كان التدوير مقفلاً في النظام)، وإخفاء شريط الحالة العلوي، والتبديل بين نسخ المصحف.\n• يتضمن التطبيق دعاء ختم القرآن وأسماء الله الحسنى وملحقات المصحف بخط الكاتب بعد صفحة 604 ومن قائمة «دعاء الختم والملحقات».',
+        '• من قسم «إعدادات العرض والقراءة» يمكنك تفعيل التدوير التلقائي بحساس الهاتف (عمودي وأفقي حتى لو كان التدوير مقفلاً في النظام)، وإخفاء شريط الحالة العلوي، والتبديل بين نسخ المصحف.\n• يتضمن التطبيق دعاء ختم القرآن وأسماء الله الحسنى والرواية واصطلاحات الضبط وفهرس السور والتعريف بالمصحف بخط الكاتب بعد صفحة 604 ومن قائمة «دعاء الختم والملحقات».',
       ),
     ];
 
@@ -5715,6 +5975,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       textDirection: TextDirection.rtl,
       child: Scaffold(
         key: _scaffoldKey,
+        resizeToAvoidBottomInset: false,
         backgroundColor: _pageBgColor(),
         drawer: _buildDrawer(),
         body: !_ready
@@ -5731,13 +5992,38 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
             children: [
               Positioned.fill(
                 child: _scrollMode == 'vertical_continuous'
-                    ? NotificationListener<ScrollNotification>(
+                    ? Builder(
+                        builder: (vcCtx) {
+                          final currentExtent = _continuousPageExtent(vcCtx);
+                          if (_lastContinuousPageExtent > 0 &&
+                              (currentExtent - _lastContinuousPageExtent).abs() > 1.0 &&
+                              _continuousScroll.hasClients) {
+                            final oldExtent = _lastContinuousPageExtent;
+                            final oldOffset = _continuousScroll.offset;
+                            final double fractionalPage = oldOffset / oldExtent;
+                            _lastContinuousPageExtent = currentExtent;
+                            _adjustingContinuousResize = true;
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (!mounted || !_continuousScroll.hasClients) {
+                                _adjustingContinuousResize = false;
+                                return;
+                              }
+                              final maxOff = _continuousScroll.position.maxScrollExtent;
+                              final newOffset = (fractionalPage * currentExtent).clamp(0.0, maxOff);
+                              _continuousScroll.jumpTo(newOffset);
+                              _savedContinuousOffset = newOffset;
+                              _adjustingContinuousResize = false;
+                            });
+                          } else if (_lastContinuousPageExtent == 0 && currentExtent > 0) {
+                            _lastContinuousPageExtent = currentExtent;
+                          }
+                          return NotificationListener<ScrollNotification>(
                         onNotification: (n) {
                           if (n is ScrollStartNotification && n.dragDetails != null && _showBars && _selectedAyah == null && !_splitTafsirMode) {
                             _barsAutoHideTimer?.cancel();
                             setState(() => _showBars = false);
                           }
-                          if (n is ScrollUpdateNotification && _continuousScroll.hasClients) {
+                          if (!_adjustingContinuousResize && n is ScrollUpdateNotification && _continuousScroll.hasClients) {
                             final pageH = _continuousPageExtent(context);
                             if (pageH > 0) {
                               final est = ((_continuousScroll.offset + pageH * 0.4) / pageH).floor() + 1;
@@ -5778,13 +6064,24 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                           itemCount: 604 + _kMushafAppendices.length,
                           itemBuilder: (_, idx) => _buildReaderItem(idx, filter, playingAyah, continuous: true),
                         ),
+                      );
+                        },
                       )
                     : PageView.builder(
                         controller: _pageController,
                         scrollDirection: _scrollMode == 'vertical_page' ? Axis.vertical : Axis.horizontal,
-                        itemCount: 604 + _kMushafAppendices.length,
+                        itemCount: 604 + _kMushafAppendices.length + 1,
                         onPageChanged: _onPageChanged,
-                        itemBuilder: (_, idx) => _buildReaderItem(idx, filter, playingAyah, continuous: false),
+                        itemBuilder: (_, idx) {
+                          if (idx >= 604 + _kMushafAppendices.length) {
+                            return Container(
+                              color: _pageBgColor(),
+                              alignment: Alignment.center,
+                              child: const CircularProgressIndicator(color: Color(0xFFD4AF37)),
+                            );
+                          }
+                          return _buildReaderItem(idx, filter, playingAyah, continuous: false);
+                        },
                       ),
               ),
 
@@ -5798,6 +6095,63 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                   child: Material(
                     elevation: 14,
                     child: _buildSplitTafsirPanel(_selectedAyah ?? playingAyah),
+                  ),
+                ),
+
+              // زر عائم ذكي للعودة للصفحة السابقة بعد القفز من البحث أو الفهرس أو السجدات أو العلامات
+              if (_previousPage != null && _previousPage != _currentPage && _showBars && !_splitTafsirMode)
+                Positioned(
+                  bottom: 76,
+                  left: 14,
+                  right: 14,
+                  child: Center(
+                    child: Material(
+                      color: const Color(0xEE0B3B2E),
+                      elevation: 6,
+                      borderRadius: BorderRadius.circular(24),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(color: const Color(0xFFD4AF37), width: 1.1),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            InkWell(
+                              borderRadius: BorderRadius.circular(18),
+                              onTap: () {
+                                final back = _previousPage;
+                                if (back != null) _goToPage(back, recordPrevious: false);
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.undo_rounded, color: Color(0xFFE5C158), size: 18),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'العودة إلى ص $_previousPage (${surahForPage(_previousPage!).name})',
+                                      style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => setState(() => _previousPage = null),
+                              child: const Padding(
+                                padding: EdgeInsets.all(2),
+                                child: Icon(Icons.close, color: Colors.white70, size: 16),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
 

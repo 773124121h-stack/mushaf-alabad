@@ -386,4 +386,33 @@ class StorageService {
 
   Future<bool> getHideStatusBar() async => (await SharedPreferences.getInstance()).getBool(_kHideStatusBar) ?? false;
   Future<void> saveHideStatusBar(bool v) async => (await SharedPreferences.getInstance()).setBool(_kHideStatusBar, v);
+
+  static const _kSurahReadCounts = 'surah_read_counts_map';
+
+  Future<Map<int, int>> getSurahReadCounts() async {
+    final raw = (await SharedPreferences.getInstance()).getString(_kSurahReadCounts);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final out = <int, int>{};
+      decoded.forEach((k, v) {
+        final sNum = int.tryParse(k);
+        final cnt = v is int ? v : int.tryParse('$v');
+        if (sNum != null && cnt != null && sNum >= 1 && sNum <= 114 && cnt > 0) {
+          out[sNum] = cnt;
+        }
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> saveSurahReadCounts(Map<int, int> counts) async {
+    final enc = <String, int>{};
+    counts.forEach((k, v) {
+      if (v > 0) enc['$k'] = v;
+    });
+    await (await SharedPreferences.getInstance()).setString(_kSurahReadCounts, jsonEncode(enc));
+  }
 }
