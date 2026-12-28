@@ -226,8 +226,8 @@ class _ExtraPageTile extends StatefulWidget {
 class _ExtraPageTileState extends State<_ExtraPageTile> {
   int _retryTick = 0;
 
-  static const _cdnBase = 'https://cdn.jsdelivr.net/gh/773124121h-stack/mushaf-alabad@main/assets/extras';
-  static const _rawBase = 'https://raw.githubusercontent.com/773124121h-stack/mushaf-alabad/main/assets/extras';
+  static const _cdnBase = 'https://cdn.jsdelivr.net/gh/itqan-tech-app/mushaf-alabad@main/assets/extras';
+  static const _rawBase = 'https://raw.githubusercontent.com/itqan-tech-app/mushaf-alabad/main/assets/extras';
 
   Future<ImageProvider?> _resolve() async {
     if (kIsWeb) return NetworkImage('$_cdnBase/${widget.fileName}');
@@ -337,8 +337,8 @@ class HandwrittenExtraPageCard extends StatefulWidget {
 class _HandwrittenExtraPageCardState extends State<HandwrittenExtraPageCard> {
   int _retryTick = 0;
 
-  static const _cdnBase = 'https://cdn.jsdelivr.net/gh/773124121h-stack/mushaf-alabad@main/assets/extras';
-  static const _rawBase = 'https://raw.githubusercontent.com/773124121h-stack/mushaf-alabad/main/assets/extras';
+  static const _cdnBase = 'https://cdn.jsdelivr.net/gh/itqan-tech-app/mushaf-alabad@main/assets/extras';
+  static const _rawBase = 'https://raw.githubusercontent.com/itqan-tech-app/mushaf-alabad/main/assets/extras';
 
   Future<ImageProvider?> _resolve() async {
     if (kIsWeb) return NetworkImage('$_cdnBase/${widget.fileName}');

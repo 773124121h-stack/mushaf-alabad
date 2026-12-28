@@ -12,13 +12,13 @@ class PageImageService {
 
   static const String _localDownloadDir = '/storage/emulated/0/Download/mushaf_alabad_webp';
   static const String _cdnBase =
-      'https://cdn.jsdelivr.net/gh/773124121h-stack/mushaf-alabad@main/assets/pages';
+      'https://cdn.jsdelivr.net/gh/itqan-tech-app/mushaf-alabad@main/assets/pages';
   static const String _githubRawBase =
-      'https://raw.githubusercontent.com/773124121h-stack/mushaf-alabad/main/assets/pages';
+      'https://raw.githubusercontent.com/itqan-tech-app/mushaf-alabad/main/assets/pages';
   static const String _plainCdnBase =
-      'https://cdn.jsdelivr.net/gh/773124121h-stack/mushaf-alabad@main/assets/pages_plain';
+      'https://cdn.jsdelivr.net/gh/itqan-tech-app/mushaf-alabad@main/assets/pages_plain';
   static const String _plainRawBase =
-      'https://raw.githubusercontent.com/773124121h-stack/mushaf-alabad/main/assets/pages_plain';
+      'https://raw.githubusercontent.com/itqan-tech-app/mushaf-alabad/main/assets/pages_plain';
 
   // الـ 17 صفحة التي تختلف بين مصحف العابد بالرسم ومصحف العابد بدون رسم
   static const Set<int> kPlainVariantPages = {
