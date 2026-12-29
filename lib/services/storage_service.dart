@@ -163,6 +163,8 @@ class StorageService {
   static const _kUsePlainEdition = 'use_rasm_edition_v2';
   static const _kRepeatCount = 'audio_repeat_count';
   static const _kPlaybackRate = 'audio_playback_rate';
+  static const _kInterAyahPause = 'audio_inter_ayah_pause_sec';
+  static const _kVolumeKeysPageTurn = 'volume_keys_page_turn';
   static const _kAutoScrollSpeed = 'auto_scroll_speed';
   static const _kSplitTafsirMode = 'split_tafsir_mode';
   static const _kHifzMaskMode = 'hifz_mask_mode';
@@ -222,6 +224,12 @@ class StorageService {
   Future<double> getPlaybackRate() async => (await SharedPreferences.getInstance()).getDouble(_kPlaybackRate) ?? 1.0;
   Future<void> savePlaybackRate(double val) async => (await SharedPreferences.getInstance()).setDouble(_kPlaybackRate, val);
 
+  Future<int> getInterAyahPause() async => (await SharedPreferences.getInstance()).getInt(_kInterAyahPause) ?? 0;
+  Future<void> saveInterAyahPause(int sec) async => (await SharedPreferences.getInstance()).setInt(_kInterAyahPause, sec);
+
+  Future<bool> getVolumeKeysPageTurn() async => (await SharedPreferences.getInstance()).getBool(_kVolumeKeysPageTurn) ?? false;
+  Future<void> saveVolumeKeysPageTurn(bool val) async => (await SharedPreferences.getInstance()).setBool(_kVolumeKeysPageTurn, val);
+
   Future<double> getAutoScrollSpeed() async => (await SharedPreferences.getInstance()).getDouble(_kAutoScrollSpeed) ?? 1.5;
   Future<void> saveAutoScrollSpeed(double val) async => (await SharedPreferences.getInstance()).setDouble(_kAutoScrollSpeed, val);
 
@@ -263,6 +271,8 @@ class StorageService {
     required String gharibId,
     bool? landscapeReading,
     bool? hideStatusBar,
+    bool? volumeKeysPageTurn,
+    int? interAyahPause,
   }) async {
     final p = await SharedPreferences.getInstance();
     await Future.wait([
@@ -288,6 +298,8 @@ class StorageService {
       p.setString(_kGharibId, gharibId),
       if (landscapeReading != null) p.setBool(_kLandscapeReading, landscapeReading),
       if (hideStatusBar != null) p.setBool(_kHideStatusBar, hideStatusBar),
+      if (volumeKeysPageTurn != null) p.setBool(_kVolumeKeysPageTurn, volumeKeysPageTurn),
+      if (interAyahPause != null) p.setInt(_kInterAyahPause, interAyahPause),
     ]);
   }
 
@@ -327,10 +339,11 @@ class StorageService {
         .setString(_kKhatmahPlans, json.encode(items.map((e) => e.toJson()).toList()));
   }
 
-  // --- إعدادات تذكير الورد اليومي، آية اليوم، وسجل القراءة المتتالي (V4.7.0) ---
+  // --- إعدادات تذكير الورد اليومي، آية اليوم، وسجل القراءة المتتالي ---
   static const _kWirdEnabled = 'wird_reminder_enabled';
   static const _kWirdHour = 'wird_reminder_hour';
   static const _kWirdMinute = 'wird_reminder_minute';
+  static const _kWirdWeekdays = 'wird_reminder_weekdays';
   static const _kFridayKahf = 'friday_kahf_reminder';
   static const _kLastWirdDismiss = 'last_wird_dismiss_date';
   static const _kDailyAyahOnOpen = 'show_daily_ayah_on_open';
@@ -347,6 +360,18 @@ class StorageService {
     final p = await SharedPreferences.getInstance();
     await p.setInt(_kWirdHour, h);
     await p.setInt(_kWirdMinute, m);
+  }
+
+  Future<List<int>> getWirdWeekdays() async {
+    final raw = (await SharedPreferences.getInstance()).getStringList(_kWirdWeekdays);
+    if (raw == null || raw.isEmpty) return [1, 2, 3, 4, 5, 6, 7];
+    final out = raw.map((e) => int.tryParse(e) ?? 0).where((d) => d >= 1 && d <= 7).toList();
+    return out.isEmpty ? [1, 2, 3, 4, 5, 6, 7] : out;
+  }
+
+  Future<void> saveWirdWeekdays(List<int> days) async {
+    await (await SharedPreferences.getInstance())
+        .setStringList(_kWirdWeekdays, days.map((d) => '$d').toList());
   }
 
   Future<bool> getFridayKahfReminder() async => (await SharedPreferences.getInstance()).getBool(_kFridayKahf) ?? true;
@@ -415,4 +440,80 @@ class StorageService {
     });
     await (await SharedPreferences.getInstance()).setString(_kSurahReadCounts, jsonEncode(enc));
   }
+
+  // --- الزاد اليومي: المسبحة، الصلاة والقبلة، التقويم الهجري، والودجت (V1.1.0) ---
+  static const _kTasbihTotal = 'tasbih_total_count';
+  static const _kTasbihDaily = 'tasbih_daily_count';
+  static const _kTasbihDailyDate = 'tasbih_daily_date';
+  static const _kTasbihTarget = 'tasbih_target';
+  static const _kTasbihIndex = 'tasbih_selected_index';
+
+  static const _kPrayerCityId = 'prayer_city_id';
+  static const _kPrayerMethod = 'prayer_calc_method';
+  static const _kPrayerUseGps = 'prayer_use_gps';
+  static const _kPrayerGpsLat = 'prayer_gps_lat';
+  static const _kPrayerGpsLng = 'prayer_gps_lng';
+
+  static const _kHijriOffset = 'hijri_day_offset';
+
+  static const _kWidgetShowAyah = 'widget_show_ayah';
+  static const _kWidgetShowDate = 'widget_show_date';
+  static const _kWidgetShowPrayers = 'widget_show_prayers';
+  static const _kWidgetIntervalHours = 'widget_interval_hours';
+
+  Future<int> getTasbihTotal() async => (await SharedPreferences.getInstance()).getInt(_kTasbihTotal) ?? 0;
+  Future<void> saveTasbihTotal(int v) async => (await SharedPreferences.getInstance()).setInt(_kTasbihTotal, v);
+
+  Future<int> getTasbihDaily() async {
+    final p = await SharedPreferences.getInstance();
+    final now = DateTime.now();
+    final today = '${now.year}-${now.month}-${now.day}';
+    if ((p.getString(_kTasbihDailyDate) ?? '') != today) return 0;
+    return p.getInt(_kTasbihDaily) ?? 0;
+  }
+
+  Future<void> saveTasbihDaily(int v) async {
+    final p = await SharedPreferences.getInstance();
+    final now = DateTime.now();
+    final today = '${now.year}-${now.month}-${now.day}';
+    await p.setString(_kTasbihDailyDate, today);
+    await p.setInt(_kTasbihDaily, v);
+  }
+
+  Future<int> getTasbihTarget() async => (await SharedPreferences.getInstance()).getInt(_kTasbihTarget) ?? 33;
+  Future<void> saveTasbihTarget(int v) async => (await SharedPreferences.getInstance()).setInt(_kTasbihTarget, v);
+
+  Future<int> getTasbihIndex() async => (await SharedPreferences.getInstance()).getInt(_kTasbihIndex) ?? 0;
+  Future<void> saveTasbihIndex(int v) async => (await SharedPreferences.getInstance()).setInt(_kTasbihIndex, v);
+
+  Future<String> getPrayerCityId() async => (await SharedPreferences.getInstance()).getString(_kPrayerCityId) ?? 'sanaa';
+  Future<void> savePrayerCityId(String v) async => (await SharedPreferences.getInstance()).setString(_kPrayerCityId, v);
+
+  Future<String> getPrayerMethod() async => (await SharedPreferences.getInstance()).getString(_kPrayerMethod) ?? 'umm_al_qura';
+  Future<void> savePrayerMethod(String v) async => (await SharedPreferences.getInstance()).setString(_kPrayerMethod, v);
+
+  Future<bool> getPrayerUseGps() async => (await SharedPreferences.getInstance()).getBool(_kPrayerUseGps) ?? false;
+  Future<double?> getPrayerGpsLat() async => (await SharedPreferences.getInstance()).getDouble(_kPrayerGpsLat);
+  Future<double?> getPrayerGpsLng() async => (await SharedPreferences.getInstance()).getDouble(_kPrayerGpsLng);
+  Future<void> savePrayerGps(bool enabled, {double? lat, double? lng}) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool(_kPrayerUseGps, enabled);
+    if (lat != null) await p.setDouble(_kPrayerGpsLat, lat);
+    if (lng != null) await p.setDouble(_kPrayerGpsLng, lng);
+  }
+
+  Future<int> getHijriDayOffset() async => (await SharedPreferences.getInstance()).getInt(_kHijriOffset) ?? 0;
+  Future<void> saveHijriDayOffset(int v) async => (await SharedPreferences.getInstance()).setInt(_kHijriOffset, v.clamp(-2, 2));
+
+  Future<bool> getWidgetShowAyah() async => (await SharedPreferences.getInstance()).getBool(_kWidgetShowAyah) ?? true;
+  Future<void> saveWidgetShowAyah(bool v) async => (await SharedPreferences.getInstance()).setBool(_kWidgetShowAyah, v);
+
+  Future<bool> getWidgetShowDate() async => (await SharedPreferences.getInstance()).getBool(_kWidgetShowDate) ?? true;
+  Future<void> saveWidgetShowDate(bool v) async => (await SharedPreferences.getInstance()).setBool(_kWidgetShowDate, v);
+
+  Future<bool> getWidgetShowPrayers() async => (await SharedPreferences.getInstance()).getBool(_kWidgetShowPrayers) ?? true;
+  Future<void> saveWidgetShowPrayers(bool v) async => (await SharedPreferences.getInstance()).setBool(_kWidgetShowPrayers, v);
+
+  Future<int> getWidgetIntervalHours() async => (await SharedPreferences.getInstance()).getInt(_kWidgetIntervalHours) ?? 1;
+  Future<void> saveWidgetIntervalHours(int h) async => (await SharedPreferences.getInstance()).setInt(_kWidgetIntervalHours, h);
 }

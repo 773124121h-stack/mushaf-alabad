@@ -22,6 +22,10 @@ import 'khatmah_screen.dart';
 import 'tajweed_screen.dart';
 import 'tafsir_library_screen.dart';
 import '../services/tajweed_service.dart';
+import '../services/native_bridge_service.dart';
+import '../services/backup_service.dart';
+import 'daily_provision_screen.dart';
+import 'ayah_card_sheet.dart';
 
 class MushafScreen extends StatefulWidget {
   const MushafScreen({super.key});
@@ -90,6 +94,10 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   String _tasmeeHintText = '';
   int _tasmeeHintWordCount = 0;
   int _hifzPauseSeconds = 0;
+  int _interAyahPauseSeconds = 0;
+  bool _volumeKeysPageTurn = false;
+  StreamSubscription<String>? _volumeKeySub;
+  StreamSubscription<int>? _openPageSub;
   String _wirdReminderBannerText = '';
   bool _wirdReminderIsKahf = false;
 
@@ -123,6 +131,17 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     if (!kIsWeb) WakelockPlus.enable();
     _initAll();
     _completeSub = _audio.player.onPlayerComplete.listen((_) => _handleAyahFinished());
+    _volumeKeySub = NativeBridgeService.instance.volumeKeyStream.listen((dir) {
+      if (!mounted || !_volumeKeysPageTurn) return;
+      if (dir == 'down' && _currentPage < 604) {
+        _goToPage(_currentPage + 1);
+      } else if (dir == 'up' && _currentPage > 1) {
+        _goToPage(_currentPage - 1);
+      }
+    });
+    _openPageSub = NativeBridgeService.instance.openPageStream.listen((p) {
+      if (mounted && p >= 1 && p <= 604) _goToPage(p);
+    });
   }
 
   @override
@@ -166,6 +185,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       gharibId: _selectedGharibId,
       landscapeReading: _landscapeReading,
       hideStatusBar: _hideStatusBar,
+      volumeKeysPageTurn: _volumeKeysPageTurn,
+      interAyahPause: _interAyahPauseSeconds,
     );
   }
 
@@ -202,6 +223,9 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     final savedMut = await _storage.getMutashabihatMode();
     final savedIrab = await _storage.getIrabId();
     final savedGharib = await _storage.getGharibId();
+    final savedVolKeys = await _storage.getVolumeKeysPageTurn();
+    final savedInterPause = await _storage.getInterAyahPause();
+    final launchWirdPage = await NativeBridgeService.instance.consumeLaunchWirdPage();
 
     PageImageService.instance.usePlainEdition = savedPlain;
     if (savedRecId != null) {
@@ -216,7 +240,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     _audio.repeatCount = savedRepeat;
     _audio.playbackRate = savedRate.clamp(0.5, 2.0);
     if (!mounted) return;
-    final targetPage = last.clamp(1, 604);
+    final targetPage = (launchWirdPage ?? last).clamp(1, 604);
     AyahItem? restoredAyah;
     if (lastAyah.$1 > 0 && lastAyah.$2 > 0) {
       restoredAyah = QuranDataService.instance.findAyah(targetPage, lastAyah.$1, lastAyah.$2);
@@ -233,6 +257,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       _showSideRibbon = srib;
       _landscapeReading = land;
       _hideStatusBar = hideSys;
+      _volumeKeysPageTurn = savedVolKeys;
+      _interAyahPauseSeconds = savedInterPause.clamp(0, 10);
       _selectedTafsirId = savedTafsir;
       _usePlainEdition = savedPlain;
       _autoScrollSpeed = savedAutoSpeed.clamp(0.5, 4.5);
@@ -250,6 +276,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     });
     _applyOrientation(_landscapeReading);
     _applySystemStatusBar(_hideStatusBar);
+    NativeBridgeService.instance.setVolumeKeysEnabled(_volumeKeysPageTurn);
     _storage.recordTodayReading();
     _storage.getSurahReadCounts().then((m) {
       if (mounted) setState(() => _surahReadCounts = m);
@@ -370,6 +397,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     WidgetsBinding.instance.removeObserver(this);
     _sleepTimer?.cancel();
     _completeSub?.cancel();
+    _volumeKeySub?.cancel();
+    _openPageSub?.cancel();
     _audio.dispose();
     _scrollAudioDebounce?.cancel();
     _barsAutoHideTimer?.cancel();
@@ -671,8 +700,11 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       }
     }
     if (_selectedAyah != null) setState(() => _selectedAyah = null);
-    if (_hifzPauseSeconds > 0 && _audio.rangeRepeatEnabled) {
-      await Future.delayed(Duration(seconds: _hifzPauseSeconds));
+    final int pauseSec = (_audio.rangeRepeatEnabled && _hifzPauseSeconds > 0)
+        ? _hifzPauseSeconds
+        : _interAyahPauseSeconds;
+    if (pauseSec > 0) {
+      await Future.delayed(Duration(seconds: pauseSec));
       if (!mounted || !_isPlaying) return;
     }
     if (_playingIndex + 1 < _pageAyahs.length) {
@@ -1914,6 +1946,36 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                   const SizedBox(height: 4),
                   Row(
                     children: [
+                      const Text('وقف بين الآيات:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final sec in [0, 2, 4, 6, 10])
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 4),
+                                  child: ChoiceChip(
+                                    visualDensity: VisualDensity.compact,
+                                    label: Text(sec == 0 ? 'بدون' : '${sec}ث', style: const TextStyle(fontSize: 11)),
+                                    selected: _interAyahPauseSeconds == sec,
+                                    onSelected: (_) {
+                                      setS(() => _interAyahPauseSeconds = sec);
+                                      setState(() => _interAyahPauseSeconds = sec);
+                                      _storage.saveInterAyahPause(sec);
+                                    },
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
                       const Text('مؤقت النوم:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                       const SizedBox(width: 6),
                       Expanded(
@@ -2975,8 +3037,21 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     bool enabled = await _storage.getWirdReminderEnabled();
     int hour = await _storage.getWirdReminderHour();
     int minute = await _storage.getWirdReminderMinute();
+    List<int> weekdays = List<int>.from(await _storage.getWirdWeekdays());
     bool fridayKahf = await _storage.getFridayKahfReminder();
+    final plans = await _storage.getKhatmahPlans();
+    final int targetPage = plans.isNotEmpty ? plans.first.currentPage.clamp(1, 604) : _currentPage;
     if (!mounted) return;
+
+    const dayLabels = [
+      (6, 'سبت'),
+      (7, 'أحد'),
+      (1, 'إثنين'),
+      (2, 'ثلاثاء'),
+      (3, 'أربعاء'),
+      (4, 'خميس'),
+      (5, 'جمعة'),
+    ];
 
     await showDialog(
       context: context,
@@ -2986,49 +3061,77 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
           return Directionality(
             textDirection: TextDirection.rtl,
             child: AlertDialog(
-              title: const Text('تذكير الورد اليومي (اختياري)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    activeColor: const Color(0xFF0B3B2E),
-                    title: const Text('تفعيل تذكير الورد اليومي'),
-                    subtitle: const Text('تذكير لطيف عند فتح التطبيق بعد الوقت المحدد'),
-                    value: enabled,
-                    onChanged: (v) => setD(() => enabled = v),
-                  ),
-                  if (enabled) ...[
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.access_time, color: Color(0xFF0B3B2E)),
-                      title: const Text('وقت الورد اليومي'),
-                      trailing: Chip(
-                        label: Text(timeLabel, style: const TextStyle(fontWeight: FontWeight.bold)),
-                        backgroundColor: const Color(0x22D4AF37),
-                      ),
-                      onTap: () async {
-                        final picked = await showTimePicker(
-                          context: ctx,
-                          initialTime: TimeOfDay(hour: hour, minute: minute),
-                        );
-                        if (picked != null) {
-                          setD(() {
-                            hour = picked.hour;
-                            minute = picked.minute;
-                          });
-                        }
-                      },
-                    ),
+              title: const Text('تذكير الورد اليومي (إشعار محلي)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       activeColor: const Color(0xFF0B3B2E),
-                      title: const Text('تذكير سورة الكهف يوم الجمعة'),
-                      value: fridayKahf,
-                      onChanged: (v) => setD(() => fridayKahf = v),
+                      title: const Text('تفعيل إشعار الورد اليومي'),
+                      subtitle: const Text('يصل إشعار يومي في الوقت المحدد ويفتح صفحة وردك مباشرة'),
+                      value: enabled,
+                      onChanged: (v) => setD(() => enabled = v),
                     ),
+                    if (enabled) ...[
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.access_time, color: Color(0xFF0B3B2E)),
+                        title: const Text('وقت التذكير'),
+                        trailing: Chip(
+                          label: Text(timeLabel, style: const TextStyle(fontWeight: FontWeight.bold)),
+                          backgroundColor: const Color(0x22D4AF37),
+                        ),
+                        onTap: () async {
+                          final picked = await showTimePicker(
+                            context: ctx,
+                            initialTime: TimeOfDay(hour: hour, minute: minute),
+                          );
+                          if (picked != null) {
+                            setD(() {
+                              hour = picked.hour;
+                              minute = picked.minute;
+                            });
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 6),
+                      const Text('أيام التذكير:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 4,
+                        runSpacing: 4,
+                        children: [
+                          for (final d in dayLabels)
+                            FilterChip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(d.$2, style: const TextStyle(fontSize: 11.5)),
+                              selected: weekdays.contains(d.$1),
+                              selectedColor: const Color(0xFFE5C158),
+                              onSelected: (sel) {
+                                setD(() {
+                                  if (sel) {
+                                    if (!weekdays.contains(d.$1)) weekdays.add(d.$1);
+                                  } else if (weekdays.length > 1) {
+                                    weekdays.remove(d.$1);
+                                  }
+                                });
+                              },
+                            ),
+                        ],
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        activeColor: const Color(0xFF0B3B2E),
+                        title: const Text('تذكير سورة الكهف يوم الجمعة'),
+                        value: fridayKahf,
+                        onChanged: (v) => setD(() => fridayKahf = v),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
               actions: [
                 TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
@@ -3037,14 +3140,24 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                   onPressed: () async {
                     await _storage.saveWirdReminderEnabled(enabled);
                     await _storage.saveWirdReminderTime(hour, minute);
+                    await _storage.saveWirdWeekdays(weekdays);
                     await _storage.saveFridayKahfReminder(fridayKahf);
+                    await NativeBridgeService.instance.scheduleWirdReminder(
+                      enabled: enabled,
+                      hour: hour,
+                      minute: minute,
+                      weekdays: weekdays,
+                      targetPage: targetPage,
+                      title: 'حان موعد وردك القرآني اليومي',
+                      body: 'اضغط لفتح مصحف العابد عند صفحة $targetPage — أحبّ الأعمال إلى الله أدومها وإن قلّ.',
+                    );
                     if (!enabled && mounted) {
                       setState(() => _wirdReminderBannerText = '');
                     }
                     if (ctx.mounted) Navigator.pop(ctx);
                     if (mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(enabled ? 'تم حفظ تذكير الورد اليومي ($timeLabel) ✓' : 'تم إيقاف تذكير الورد اليومي')),
+                        SnackBar(content: Text(enabled ? 'تم جدولة إشعار الورد اليومي ($timeLabel) ✓' : 'تم إيقاف تذكير الورد اليومي')),
                       );
                     }
                   },
@@ -3054,6 +3167,93 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
             ),
           );
         },
+      ),
+    );
+  }
+
+  Future<void> _openBackupRestoreDialog() async {
+    final importCtrl = TextEditingController();
+    await showDialog(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('النسخ الاحتياطي والاستعادة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'احفظ نسخة احتياطية من علاماتك المرجعية وملاحظات التدبر وخطط الختمة وعداد التسبيح وكافة إعداداتك في ملف JSON مدمج.',
+                  style: TextStyle(fontSize: 13, height: 1.5),
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0B3B2E),
+                    foregroundColor: const Color(0xFFE5C158),
+                  ),
+                  icon: const Icon(Icons.upload_file),
+                  label: const Text('تصدير ومشاركة ملف النسخة الاحتياطية'),
+                  onPressed: () async {
+                    await BackupService.shareBackupFile();
+                  },
+                ),
+                const SizedBox(height: 6),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.copy, size: 18),
+                  label: const Text('نسخ نص النسخة الاحتياطية للحافظة'),
+                  onPressed: () async {
+                    final jsonStr = await BackupService.exportJsonString();
+                    await Clipboard.setData(ClipboardData(text: jsonStr));
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('تم نسخ النسخة الاحتياطية إلى الحافظة ✓')),
+                      );
+                    }
+                  },
+                ),
+                const Divider(height: 24),
+                const Text(
+                  'لاستعادة نسخة سابقة، الصق نص النسخة الاحتياطية هنا:',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: importCtrl,
+                  maxLines: 4,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(
+                    hintText: '{"format": "mushaf_alabad_backup_v1", ...}',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFD4AF37),
+                    foregroundColor: const Color(0xFF0B3B2E),
+                  ),
+                  icon: const Icon(Icons.restore),
+                  label: const Text('استعادة البيانات الآن', style: TextStyle(fontWeight: FontWeight.bold)),
+                  onPressed: () async {
+                    final (ok, msg) = await BackupService.importFromJsonString(importCtrl.text);
+                    if (ctx.mounted && ok) Navigator.pop(ctx);
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                      if (ok) _initAll();
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+          ],
+        ),
       ),
     );
   }
@@ -4129,6 +4329,20 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                       _persistAllState();
                     },
                   ),
+                  SwitchListTile(
+                    dense: true,
+                    activeColor: const Color(0xFFE5C158),
+                    secondary: const Icon(Icons.volume_up_outlined, color: Color(0xFFE5C158), size: 19),
+                    title: const Text('تقليب الصفحات بأزرار الصوت', style: TextStyle(color: Colors.white, fontSize: 13)),
+                    subtitle: const Text('خفض الصوت للصفحة التالية، ورفع الصوت للسابقة', style: TextStyle(color: Colors.white60, fontSize: 11)),
+                    value: _volumeKeysPageTurn,
+                    onChanged: (v) {
+                      setState(() => _volumeKeysPageTurn = v);
+                      _storage.saveVolumeKeysPageTurn(v);
+                      NativeBridgeService.instance.setVolumeKeysEnabled(v);
+                      _persistAllState();
+                    },
+                  ),
                 ],
               ),
             ),
@@ -4304,6 +4518,40 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 ],
               ),
             ),
+            // ── 4.5. الزاد اليومي (دون إنترنت — مستقل عن صفحة المصحف) ──
+            Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                childrenPadding: const EdgeInsets.only(right: 12, bottom: 4),
+                leading: const Icon(Icons.mosque_outlined, color: Color(0xFFE5C158), size: 20),
+                iconColor: const Color(0xFFE5C158),
+                collapsedIconColor: const Color(0xFFE5C158),
+                title: const Text('الزاد اليومي (دون إنترنت)', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+                children: [
+                  _DrawerTile(icon: Icons.menu_book_outlined, title: 'الأذكار وحصن المسلم', onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => DailyProvisionScreen(readingTheme: _readingTheme, initialTab: 0)));
+                  }),
+                  _DrawerTile(icon: Icons.touch_app_outlined, title: 'المسبحة الإلكترونية', onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => DailyProvisionScreen(readingTheme: _readingTheme, initialTab: 1)));
+                  }),
+                  _DrawerTile(icon: Icons.explore_outlined, title: 'مواقيت الصلاة واتجاه القبلة', onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => DailyProvisionScreen(readingTheme: _readingTheme, initialTab: 2)));
+                  }),
+                  _DrawerTile(icon: Icons.calendar_month_outlined, title: 'التقويم الهجري والميلادي', onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => DailyProvisionScreen(readingTheme: _readingTheme, initialTab: 3)));
+                  }),
+                  _DrawerTile(icon: Icons.widgets_outlined, title: 'ودجت الشاشة الرئيسية (اختياري)', onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => DailyProvisionScreen(readingTheme: _readingTheme, initialTab: 4)));
+                  }),
+                ],
+              ),
+            ),
             // ── 5. التنزيلات (دون إنترنت) ──
             Theme(
               data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
@@ -4332,6 +4580,14 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               ),
             ),
             const Divider(color: Color(0x33FFFFFF)),
+            _DrawerTile(
+              icon: Icons.backup_outlined,
+              title: 'النسخ الاحتياطي والاستعادة',
+              onTap: () {
+                Navigator.pop(context);
+                _openBackupRestoreDialog();
+              },
+            ),
             _DrawerTile(
               icon: Icons.help_outline,
               title: 'تعليمات الاستخدام والمساعدة',
@@ -5702,245 +5958,14 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   }
 
   Future<void> _shareAyahCard(AyahItem a, {String? tafsir}) async {
-    if (kIsWeb) {
-      await Share.share('﴿${a.text}﴾ [${surahNameByNumber(a.surah)}: ${a.ayah}]${tafsir != null ? "\n\n$tafsir" : ""} | مصحف العابد');
-      return;
-    }
-    try {
-      const double w = 1080;
-      const double pad = 64;
-      final surahName = surahNameByNumber(a.surah);
-
-      // قصّ الآية المطلوبة فقط (سطراً بسطر) بخط العابد دون إظهار أي آية مجاورة
-      ui.Image? pageImg;
-      final List<Rect> lineSrcRects = [];
-      double fullInnerPxW = 650.0;
-      try {
-        final pageFile = await PageImageService.instance.getShareablePageFile(a.page);
-        if (pageFile != null && await pageFile.exists()) {
-          final bytes = await pageFile.readAsBytes();
-          final codec = await ui.instantiateImageCodec(bytes);
-          final frame = await codec.getNextFrame();
-          pageImg = frame.image;
-
-          final pageBoxes = QuranDataService.instance.getPageBoxes(a.page, useRasm: _usePlainEdition);
-          final innerBox = QuranDataService.instance.getPageInnerBox(a.page, useRasm: _usePlainEdition);
-          final imgW = pageImg.width.toDouble();
-          final imgH = pageImg.height.toDouble();
-          fullInnerPxW = (innerBox.width * imgW).clamp(200.0, imgW);
-
-          AyahBox? targetBox;
-          for (final b in pageBoxes) {
-            if (b.surah == a.surah && b.ayah == a.ayah && b.rects.isNotEmpty) {
-              targetBox = b;
-              break;
-            }
-          }
-          if (targetBox != null) {
-            for (final nr in targetBox.rects) {
-              final l = (nr.left - 0.008).clamp(innerBox.left, innerBox.right);
-              final r = (nr.right + 0.008).clamp(innerBox.left, innerBox.right);
-              final t = (nr.top - 0.004).clamp(0.0, 1.0);
-              final b = (nr.bottom + 0.004).clamp(0.0, 1.0);
-              if (r > l + 0.02 && b > t + 0.01) {
-                lineSrcRects.add(Rect.fromLTRB(l * imgW, t * imgH, r * imgW, b * imgH));
-              }
-            }
-          }
-        }
-      } catch (_) {
-        pageImg = null;
-        lineSrcRects.clear();
-      }
-
-      final headerTp = TextPainter(
-        text: TextSpan(
-          text: 'سورة $surahName  •  الآية ${a.ayah}',
-          style: const TextStyle(color: Color(0xFFE5C158), fontSize: 34, fontWeight: FontWeight.bold),
-        ),
-        textDirection: TextDirection.rtl,
-        textAlign: TextAlign.center,
-      )..layout(maxWidth: w - pad * 2);
-
-      // حساب مقياس موحّد لجميع أسطر الآية المختارة فقط لتظهر بحجم خط متناسق ونظيف
-      final double calligraphyBoxW = w - pad * 2;
-      final double maxStripW = calligraphyBoxW - 44;
-      final List<Size> lineDstSizes = [];
-      double calligraphyBoxH = 0;
-      TextPainter? fallbackAyahTp;
-
-      if (pageImg != null && lineSrcRects.isNotEmpty) {
-        double maxSrcW = 0;
-        for (final sr in lineSrcRects) {
-          if (sr.width > maxSrcW) maxSrcW = sr.width;
-        }
-        // مقياس موحد يحافظ على تناسب حجم الخط ولا يكبّر سطراً قصيراً بشكل مبالغ
-        final double refW = maxSrcW > fullInnerPxW * 0.65 ? maxSrcW : fullInnerPxW * 0.72;
-        double scale = (maxStripW / refW).clamp(0.5, 2.2);
-        double totalH = 0;
-        for (final sr in lineSrcRects) {
-          totalH += sr.height * scale;
-        }
-        const double lineGap = 10.0;
-        totalH += lineGap * (lineSrcRects.length - 1);
-        if (totalH > 680.0) {
-          scale *= 680.0 / totalH;
-        }
-        totalH = 0;
-        for (final sr in lineSrcRects) {
-          final dw = (sr.width * scale).clamp(40.0, maxStripW);
-          final dh = sr.height * (dw / sr.width);
-          lineDstSizes.add(Size(dw, dh));
-          totalH += dh;
-        }
-        totalH += lineGap * (lineSrcRects.length - 1);
-        calligraphyBoxH = totalH + 44;
-      } else {
-        fallbackAyahTp = TextPainter(
-          text: TextSpan(
-            text: '﴿ ${a.text} ﴾',
-            style: const TextStyle(color: Colors.white, fontSize: 44, height: 1.75, fontWeight: FontWeight.w600),
-          ),
-          textDirection: TextDirection.rtl,
-          textAlign: TextAlign.center,
-        )..layout(maxWidth: w - pad * 2 - 20);
-        calligraphyBoxH = fallbackAyahTp.height;
-      }
-
-      TextPainter? tafsirTp;
-      if (tafsir != null && tafsir.trim().isNotEmpty) {
-        tafsirTp = TextPainter(
-          text: TextSpan(
-            text: tafsir.trim(),
-            style: const TextStyle(color: Color(0xFFEEE8D5), fontSize: 28, height: 1.65),
-          ),
-          textDirection: TextDirection.rtl,
-          textAlign: TextAlign.center,
-        )..layout(maxWidth: w - pad * 2 - 40);
-      }
-
-      final footerTp = TextPainter(
-        text: const TextSpan(
-          text: 'مصحف العابد  •  القرآن الكريم',
-          style: TextStyle(color: Color(0xFFE5C158), fontSize: 26, fontWeight: FontWeight.bold),
-        ),
-        textDirection: TextDirection.rtl,
-        textAlign: TextAlign.center,
-      )..layout(maxWidth: w - pad * 2);
-
-      double h = 110 + headerTp.height + 44 + calligraphyBoxH + 56;
-      if (tafsirTp != null) h += tafsirTp.height + 84;
-      h += footerTp.height + 70;
-      if (h < 580) h = 580;
-
-      final recorder = ui.PictureRecorder();
-      final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, w, h));
-
-      // Deep emerald gradient background
-      final bgPaint = Paint()
-        ..shader = ui.Gradient.linear(
-          const Offset(0, 0),
-          Offset(w, h),
-          [const Color(0xFF072920), const Color(0xFF0E4435), const Color(0xFF072920)],
-          [0.0, 0.5, 1.0],
-        );
-      canvas.drawRect(Rect.fromLTWH(0, 0, w, h), bgPaint);
-
-      // Double gold ornamental border
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromLTWH(24, 24, w - 48, h - 48), const Radius.circular(24)),
-        Paint()
-          ..color = const Color(0xFFD4AF37)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 3.5,
-      );
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromLTWH(36, 36, w - 72, h - 72), const Radius.circular(18)),
-        Paint()
-          ..color = const Color(0x66E5C158)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5,
-      );
-
-      double y = 78;
-      headerTp.paint(canvas, Offset((w - headerTp.width) / 2, y));
-      y += headerTp.height + 24;
-
-      canvas.drawLine(
-        Offset(w * 0.25, y),
-        Offset(w * 0.75, y),
-        Paint()
-          ..color = const Color(0x99D4AF37)
-          ..strokeWidth = 2.0,
-      );
-      y += 28;
-
-      if (pageImg != null && lineSrcRects.isNotEmpty) {
-        // إطار ورقي كريمي مذهب يعرض الآية المختارة وحدها بخط العابد سطراً بسطر
-        final frameRect = RRect.fromRectAndRadius(
-          Rect.fromLTWH(pad, y, calligraphyBoxW, calligraphyBoxH),
-          const Radius.circular(18),
-        );
-        canvas.drawRRect(frameRect, Paint()..color = const Color(0xFFFBF8F0));
-        canvas.drawRRect(
-          frameRect,
-          Paint()
-            ..color = const Color(0xFFD4AF37)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2.5,
-        );
-        double curY = y + 22;
-        for (int i = 0; i < lineSrcRects.length; i++) {
-          final sr = lineSrcRects[i];
-          final ds = lineDstSizes[i];
-          final dstRect = Rect.fromLTWH((w - ds.width) / 2, curY, ds.width, ds.height);
-          canvas.save();
-          canvas.clipRRect(RRect.fromRectAndRadius(dstRect, const Radius.circular(6)));
-          canvas.drawImageRect(
-            pageImg,
-            sr,
-            dstRect,
-            Paint()..filterQuality = FilterQuality.high,
-          );
-          canvas.restore();
-          curY += ds.height + 10.0;
-        }
-        pageImg.dispose();
-        y += calligraphyBoxH + 34;
-      } else if (fallbackAyahTp != null) {
-        fallbackAyahTp.paint(canvas, Offset((w - fallbackAyahTp.width) / 2, y));
-        y += fallbackAyahTp.height + 36;
-      }
-
-      if (tafsirTp != null) {
-        final boxH = tafsirTp.height + 40;
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(Rect.fromLTWH(pad, y, w - pad * 2, boxH), const Radius.circular(16)),
-          Paint()..color = const Color(0x33000000),
-        );
-        tafsirTp.paint(canvas, Offset((w - tafsirTp.width) / 2, y + 20));
-        y += boxH + 34;
-      }
-
-      footerTp.paint(canvas, Offset((w - footerTp.width) / 2, h - 68 - footerTp.height / 2));
-
-      final picture = recorder.endRecording();
-      final outImg = await picture.toImage(w.toInt(), h.toInt());
-      final pngData = await outImg.toByteData(format: ui.ImageByteFormat.png);
-      if (pngData == null) return;
-      final tmpDir = await getTemporaryDirectory();
-      final outFile = File('${tmpDir.path}/mushaf_alabad_ayah_${a.surah}_${a.ayah}.png');
-      await outFile.writeAsBytes(pngData.buffer.asUint8List());
-
-      await Share.shareXFiles(
-        [XFile(outFile.path)],
-        text: '﴿${a.text}﴾ [$surahName: ${a.ayah}] | تطبيق مصحف العابد',
-      );
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت مشاركة البطاقة: $e')));
-      }
-    }
+    if (!mounted) return;
+    await AyahCardSheet.show(
+      context,
+      ayahText: a.text,
+      surahName: surahNameByNumber(a.surah),
+      ayahNumber: a.ayah,
+      tafsirText: tafsir,
+    );
   }
 
 

@@ -1,0 +1,1198 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../data/adhkar_data.dart';
+import '../services/hijri_calendar_service.dart';
+import '../services/native_bridge_service.dart';
+import '../services/prayer_times_service.dart';
+import '../services/storage_service.dart';
+
+/// شاشة «الزاد اليومي» الشاملة (100% دون إنترنت):
+/// الأذكار وحصن المسلم | المسبحة الإلكترونية | مواقيت الصلاة والقبلة | التقويم الهجري | ودجت الشاشة الرئيسية
+class DailyProvisionScreen extends StatefulWidget {
+  final String readingTheme;
+  final int initialTab; // 0: الأذكار، 1: المسبحة، 2: الصلاة والقبلة، 3: التقويم، 4: الودجت
+
+  const DailyProvisionScreen({
+    super.key,
+    required this.readingTheme,
+    this.initialTab = 0,
+  });
+
+  @override
+  State<DailyProvisionScreen> createState() => _DailyProvisionScreenState();
+}
+
+class _DailyProvisionScreenState extends State<DailyProvisionScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabCtrl;
+  final StorageService _storage = StorageService();
+
+  // الأذكار
+  int _selectedDhikrCat = 0;
+  final Map<String, int> _dhikrProgress = {};
+
+  // المسبحة
+  int _tasbihIdx = 0;
+  int _tasbihCurrent = 0;
+  int _tasbihTarget = 33; // 33, 99, 100, 0 (مفتوح)
+  int _tasbihDaily = 0;
+  int _tasbihTotal = 0;
+
+  // الصلاة والقبلة
+  String _cityId = 'sanaa';
+  String _calcMethod = 'umm_al_qura';
+  bool _useGps = false;
+  double? _gpsLat;
+  double? _gpsLng;
+  bool _fetchingGps = false;
+  StreamSubscription<double>? _compassSub;
+  double? _compassHeading;
+  bool _compassActive = false;
+  Timer? _clockTimer;
+
+  // التقويم الهجري
+  int _hijriOffset = 0;
+  DateTime _calendarMonth = DateTime(DateTime.now().year, DateTime.now().month, 1);
+
+  // ودجت الشاشة الرئيسية
+  bool _wShowAyah = true;
+  bool _wShowDate = true;
+  bool _wShowPrayers = true;
+  int _wIntervalHours = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabCtrl = TabController(length: 5, vsync: this, initialIndex: widget.initialTab.clamp(0, 4));
+    _tabCtrl.addListener(_onTabChanged);
+    _loadPrefs();
+    _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  void _onTabChanged() {
+    if (_tabCtrl.index == 2) {
+      _startCompass();
+    } else {
+      _stopCompass();
+    }
+  }
+
+  Future<void> _startCompass() async {
+    if (_compassActive) return;
+    final ok = await NativeBridgeService.instance.startCompass();
+    if (!mounted) return;
+    if (ok) {
+      _compassActive = true;
+      _compassSub?.cancel();
+      _compassSub = NativeBridgeService.instance.compassHeadingStream.listen((h) {
+        if (mounted) setState(() => _compassHeading = h);
+      });
+    }
+  }
+
+  Future<void> _stopCompass() async {
+    if (!_compassActive) return;
+    _compassActive = false;
+    _compassSub?.cancel();
+    _compassSub = null;
+    await NativeBridgeService.instance.stopCompass();
+  }
+
+  Future<void> _loadPrefs() async {
+    final tIdx = await _storage.getTasbihIndex();
+    final tTarget = await _storage.getTasbihTarget();
+    final tDaily = await _storage.getTasbihDaily();
+    final tTotal = await _storage.getTasbihTotal();
+    final city = await _storage.getPrayerCityId();
+    final method = await _storage.getPrayerMethod();
+    final useGps = await _storage.getPrayerUseGps();
+    final lat = await _storage.getPrayerGpsLat();
+    final lng = await _storage.getPrayerGpsLng();
+    final hOff = await _storage.getHijriDayOffset();
+    final wA = await _storage.getWidgetShowAyah();
+    final wD = await _storage.getWidgetShowDate();
+    final wP = await _storage.getWidgetShowPrayers();
+    final wI = await _storage.getWidgetIntervalHours();
+
+    if (!mounted) return;
+    setState(() {
+      _tasbihIdx = tIdx.clamp(0, kTasbihPresets.length - 1);
+      _tasbihTarget = tTarget;
+      _tasbihDaily = tDaily;
+      _tasbihTotal = tTotal;
+      _cityId = city;
+      _calcMethod = method;
+      _useGps = useGps && lat != null && lng != null;
+      _gpsLat = lat;
+      _gpsLng = lng;
+      _hijriOffset = hOff;
+      _wShowAyah = wA;
+      _wShowDate = wD;
+      _wShowPrayers = wP;
+      _wIntervalHours = wI;
+    });
+    if (_tabCtrl.index == 2) _startCompass();
+    _syncWidgetSilently();
+  }
+
+  (double lat, double lng, double? tz, String name) _activeCoords() {
+    if (_useGps && _gpsLat != null && _gpsLng != null) {
+      return (_gpsLat!, _gpsLng!, null, 'موقعك الحالي (GPS)');
+    }
+    final c = PrayerTimesService.findCity(_cityId);
+    return (c.lat, c.lng, c.tzOffset, '${c.name}، ${c.country}');
+  }
+
+  Future<void> _syncWidgetSilently({bool forceNextAyah = false}) async {
+    final now = DateTime.now();
+    final (lat, lng, tz, name) = _activeCoords();
+    final times = PrayerTimesService.calculate(
+      date: now,
+      lat: lat,
+      lng: lng,
+      tzOffsetHours: tz,
+      method: _calcMethod,
+    );
+    final next = times.nextPrayer(now);
+    final hijri = HijriCalendarService.fromGregorian(now, dayOffset: _hijriOffset);
+    final summary =
+        'فجر ${PrayerTimesService.formatTime12(times.fajr)} • ظهر ${PrayerTimesService.formatTime12(times.dhuhr)} • عصر ${PrayerTimesService.formatTime12(times.asr)} • مغرب ${PrayerTimesService.formatTime12(times.maghrib)} • عشاء ${PrayerTimesService.formatTime12(times.isha)}';
+
+    await NativeBridgeService.instance.updateWidgetData(
+      showAyah: _wShowAyah,
+      showDate: _wShowDate,
+      showPrayers: _wShowPrayers,
+      intervalHours: _wIntervalHours,
+      hijriDate: hijri.formatted,
+      gregorianDate: HijriCalendarService.formatGregorian(now),
+      nextPrayerName: next.$1,
+      nextPrayerTime: PrayerTimesService.formatTime12(next.$2),
+      prayersSummary: summary,
+      cityName: name,
+      ayahTexts: kWidgetAyahs.map((e) => e.text).toList(),
+      ayahRefs: kWidgetAyahs.map((e) => e.ref).toList(),
+      forceNextAyah: forceNextAyah,
+    );
+  }
+
+  @override
+  void dispose() {
+    _clockTimer?.cancel();
+    _stopCompass();
+    _tabCtrl.removeListener(_onTabChanged);
+    _tabCtrl.dispose();
+    super.dispose();
+  }
+
+  bool get _isDark => widget.readingTheme == 'night';
+  Color get _bg => _isDark ? const Color(0xFF111514) : const Color(0xFFF6F3EB);
+  Color get _card => _isDark ? const Color(0xFF1A211F) : Colors.white;
+  Color get _txt => _isDark ? const Color(0xFFF1EFE8) : const Color(0xFF1A1A1A);
+  Color get _subTxt => _isDark ? Colors.white70 : Colors.black54;
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: _bg,
+        appBar: AppBar(
+          backgroundColor: const Color(0xFF0B3B2E),
+          foregroundColor: const Color(0xFFE5C158),
+          title: const Text('الزاد اليومي', style: TextStyle(fontWeight: FontWeight.bold)),
+          bottom: TabBar(
+            controller: _tabCtrl,
+            isScrollable: true,
+            indicatorColor: const Color(0xFFE5C158),
+            labelColor: const Color(0xFFE5C158),
+            unselectedLabelColor: Colors.white70,
+            tabs: const [
+              Tab(icon: Icon(Icons.menu_book_outlined, size: 18), text: 'الأذكار'),
+              Tab(icon: Icon(Icons.touch_app_outlined, size: 18), text: 'المسبحة'),
+              Tab(icon: Icon(Icons.explore_outlined, size: 18), text: 'الصلاة والقبلة'),
+              Tab(icon: Icon(Icons.calendar_month_outlined, size: 18), text: 'التقويم الهجري'),
+              Tab(icon: Icon(Icons.widgets_outlined, size: 18), text: 'ودجت الشاشة'),
+            ],
+          ),
+        ),
+        body: TabBarView(
+          controller: _tabCtrl,
+          children: [
+            _buildAdhkarTab(),
+            _buildTasbihTab(),
+            _buildPrayerQiblaTab(),
+            _buildHijriCalendarTab(),
+            _buildWidgetSettingsTab(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════
+  // 1. الأذكار وحصن المسلم
+  // ═══════════════════════════════════════════════════════
+  Widget _buildAdhkarTab() {
+    final cat = kDhikrCategories[_selectedDhikrCat];
+    int completedItems = 0;
+    for (int i = 0; i < cat.items.length; i++) {
+      final key = '${cat.id}_$i';
+      if ((_dhikrProgress[key] ?? 0) >= cat.items[i].count) completedItems++;
+    }
+
+    return Column(
+      children: [
+        SizedBox(
+          height: 52,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            itemCount: kDhikrCategories.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 6),
+            itemBuilder: (_, i) {
+              final c = kDhikrCategories[i];
+              final sel = i == _selectedDhikrCat;
+              return ChoiceChip(
+                label: Text(
+                  c.title,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                    color: sel ? const Color(0xFF0B3B2E) : (_isDark ? Colors.white : Colors.black87),
+                  ),
+                ),
+                selected: sel,
+                selectedColor: const Color(0xFFE5C158),
+                backgroundColor: _card,
+                onSelected: (_) => setState(() => _selectedDhikrCat = i),
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${cat.subtitle}  •  أُنجز $completedItems / ${cat.items.length}',
+                  style: TextStyle(fontSize: 12.5, color: _subTxt, fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton.icon(
+                icon: const Icon(Icons.refresh, size: 16),
+                label: const Text('تصفير', style: TextStyle(fontSize: 12)),
+                onPressed: () {
+                  setState(() {
+                    for (int i = 0; i < cat.items.length; i++) {
+                      _dhikrProgress.remove('${cat.id}_$i');
+                    }
+                  });
+                },
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+            itemCount: cat.items.length,
+            itemBuilder: (_, i) {
+              final item = cat.items[i];
+              final key = '${cat.id}_$i';
+              final cur = _dhikrProgress[key] ?? 0;
+              final done = cur >= item.count;
+
+              return Card(
+                color: done ? (_isDark ? const Color(0xFF143127) : const Color(0xFFE8F5EE)) : _card,
+                margin: const EdgeInsets.only(bottom: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(
+                    color: done ? const Color(0xFF2E7D32) : const Color(0x55D4AF37),
+                    width: done ? 1.5 : 1.0,
+                  ),
+                ),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () {
+                    if (done) return;
+                    HapticFeedback.selectionClick();
+                    setState(() => _dhikrProgress[key] = cur + 1);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.text,
+                          style: TextStyle(fontSize: 16, height: 1.8, color: _txt, fontWeight: FontWeight.w500),
+                        ),
+                        if (item.virtue.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            item.virtue,
+                            style: TextStyle(fontSize: 12, color: _isDark ? const Color(0xFFE5C158) : const Color(0xFF0B3B2E)),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: done ? const Color(0xFF2E7D32) : const Color(0xFF0B3B2E),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                done ? 'أُتمّ بحمد الله ✓' : 'التكرار: $cur / ${item.count}',
+                                style: const TextStyle(color: Color(0xFFE5C158), fontSize: 12.5, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                            if (!done)
+                              Text('اضغط للعدّ', style: TextStyle(fontSize: 11.5, color: _subTxt)),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════
+  // 2. المسبحة الإلكترونية
+  // ═══════════════════════════════════════════════════════
+  Widget _buildTasbihTab() {
+    final phrase = kTasbihPresets[_tasbihIdx];
+    final double progress = _tasbihTarget > 0 ? (_tasbihCurrent / _tasbihTarget).clamp(0.0, 1.0) : 0.0;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        children: [
+          // اختيار الذكر
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration: BoxDecoration(
+              color: _card,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0x66D4AF37)),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<int>(
+                isExpanded: true,
+                dropdownColor: _card,
+                value: _tasbihIdx,
+                style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 14.5),
+                items: [
+                  for (int i = 0; i < kTasbihPresets.length; i++)
+                    DropdownMenuItem(value: i, child: Text(kTasbihPresets[i], overflow: TextOverflow.ellipsis)),
+                ],
+                onChanged: (v) {
+                  if (v == null) return;
+                  setState(() {
+                    _tasbihIdx = v;
+                    _tasbihCurrent = 0;
+                  });
+                  _storage.saveTasbihIndex(v);
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          // اختيار الهدف
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final t in [(33, '33'), (99, '99'), (100, '100'), (0, 'مفتوح')])
+                ChoiceChip(
+                  label: Text(t.$2),
+                  selected: _tasbihTarget == t.$1,
+                  selectedColor: const Color(0xFFE5C158),
+                  onSelected: (_) {
+                    setState(() => _tasbihTarget = t.$1);
+                    _storage.saveTasbihTarget(t.$1);
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 22),
+          // زر التسبيح الدائري الكبير
+          GestureDetector(
+            onTap: () {
+              HapticFeedback.lightImpact();
+              setState(() {
+                _tasbihCurrent++;
+                _tasbihDaily++;
+                _tasbihTotal++;
+                if (_tasbihTarget > 0 && _tasbihCurrent >= _tasbihTarget) {
+                  HapticFeedback.mediumImpact();
+                }
+              });
+              _storage.saveTasbihDaily(_tasbihDaily);
+              _storage.saveTasbihTotal(_tasbihTotal);
+            },
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox(
+                  width: 220,
+                  height: 220,
+                  child: CircularProgressIndicator(
+                    value: _tasbihTarget > 0 ? progress : 1.0,
+                    strokeWidth: 10,
+                    backgroundColor: const Color(0x22D4AF37),
+                    valueColor: const AlwaysStoppedAnimation(Color(0xFFD4AF37)),
+                  ),
+                ),
+                Container(
+                  width: 194,
+                  height: 194,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [Color(0xFF145A46), Color(0xFF0B3B2E)],
+                    ),
+                    boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 12, offset: Offset(0, 6))],
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '$_tasbihCurrent',
+                        style: const TextStyle(color: Color(0xFFE5C158), fontSize: 52, fontWeight: FontWeight.bold),
+                      ),
+                      if (_tasbihTarget > 0)
+                        Text(
+                          'من $_tasbihTarget',
+                          style: const TextStyle(color: Colors.white70, fontSize: 14),
+                        ),
+                      const SizedBox(height: 4),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Text(
+                          phrase,
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                icon: const Icon(Icons.refresh, size: 18),
+                label: const Text('تصفير الدورة'),
+                onPressed: () => setState(() => _tasbihCurrent = 0),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          // إحصائيات التسبيح
+          Row(
+            children: [
+              Expanded(
+                child: _statBox('تسبيحات اليوم', '$_tasbihDaily'),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _statBox('الإجمالي المحفوظ', '$_tasbihTotal'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statBox(String label, String value) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0x55D4AF37)),
+      ),
+      child: Column(
+        children: [
+          Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFFD4AF37))),
+          const SizedBox(height: 4),
+          Text(label, style: TextStyle(fontSize: 12.5, color: _subTxt)),
+        ],
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════
+  // 3. مواقيت الصلاة واتجاه القبلة
+  // ═══════════════════════════════════════════════════════
+  Widget _buildPrayerQiblaTab() {
+    final now = DateTime.now();
+    final (lat, lng, tz, cityName) = _activeCoords();
+    final times = PrayerTimesService.calculate(
+      date: now,
+      lat: lat,
+      lng: lng,
+      tzOffsetHours: tz,
+      method: _calcMethod,
+    );
+    final next = times.nextPrayer(now);
+    final qiblaBearing = PrayerTimesService.calculateQiblaBearing(lat, lng);
+    final double? relAngle = _compassHeading != null ? ((qiblaBearing - _compassHeading! + 360) % 360) : null;
+    final bool aligned = relAngle != null && (relAngle < 8 || relAngle > 352);
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        children: [
+          // بطاقة الصلاة القادمة
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [Color(0xFF0B3B2E), Color(0xFF145240)]),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFD4AF37), width: 1.4),
+            ),
+            child: Column(
+              children: [
+                Text(cityName, style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                const SizedBox(height: 4),
+                Text(
+                  'الصلاة القادمة: ${next.$1}',
+                  style: const TextStyle(color: Color(0xFFE5C158), fontSize: 20, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${PrayerTimesService.formatTime12(next.$2)}  •  المتبقي ${PrayerTimesService.formatCountdown(next.$3)}',
+                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          // اختيار المدينة أو GPS اختياري
+          Card(
+            color: _card,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.location_city, color: Color(0xFFD4AF37), size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            isExpanded: true,
+                            dropdownColor: _card,
+                            value: _cityId,
+                            style: TextStyle(color: _txt, fontSize: 13.5, fontWeight: FontWeight.w600),
+                            items: [
+                              for (final c in kPresetCities)
+                                DropdownMenuItem(value: c.id, child: Text('${c.name} — ${c.country}')),
+                            ],
+                            onChanged: (v) {
+                              if (v == null) return;
+                              setState(() {
+                                _cityId = v;
+                                _useGps = false;
+                              });
+                              _storage.savePrayerCityId(v);
+                              _storage.savePrayerGps(false);
+                              _syncWidgetSilently();
+                            },
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      OutlinedButton.icon(
+                        icon: _fetchingGps
+                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.my_location, size: 16),
+                        label: const Text('GPS', style: TextStyle(fontSize: 12)),
+                        onPressed: _fetchingGps
+                            ? null
+                            : () async {
+                                setState(() => _fetchingGps = true);
+                                final pos = await NativeBridgeService.instance.getCurrentLocation();
+                                if (!mounted) return;
+                                setState(() => _fetchingGps = false);
+                                if (pos != null) {
+                                  setState(() {
+                                    _useGps = true;
+                                    _gpsLat = pos.$1;
+                                    _gpsLng = pos.$2;
+                                  });
+                                  await _storage.savePrayerGps(true, lat: pos.$1, lng: pos.$2);
+                                  _syncWidgetSilently();
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('تم تحديد موقعك عبر GPS بدقة ✓')),
+                                    );
+                                  }
+                                } else {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('لم يتم منح إذن الموقع أو GPS مغلق — تم الإبقاء على المدينة المختارة.')),
+                                  );
+                                }
+                              },
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 16),
+                  Row(
+                    children: [
+                      Text('طريقة الحساب:', style: TextStyle(fontSize: 12.5, color: _subTxt)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            isExpanded: true,
+                            dropdownColor: _card,
+                            value: _calcMethod,
+                            style: TextStyle(color: _txt, fontSize: 12.5),
+                            items: PrayerTimesService.methodLabels.entries
+                                .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                                .toList(),
+                            onChanged: (v) {
+                              if (v == null) return;
+                              setState(() => _calcMethod = v);
+                              _storage.savePrayerMethod(v);
+                              _syncWidgetSilently();
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          // جدول الصلوات الخمس
+          Card(
+            color: _card,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            child: Column(
+              children: [
+                for (final row in times.orderedList)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      row.$1 == next.$1 ? Icons.notifications_active : Icons.access_time,
+                      color: row.$1 == next.$1 ? const Color(0xFFD4AF37) : _subTxt,
+                      size: 20,
+                    ),
+                    title: Text(
+                      row.$1,
+                      style: TextStyle(
+                        color: _txt,
+                        fontWeight: row.$1 == next.$1 ? FontWeight.bold : FontWeight.w500,
+                      ),
+                    ),
+                    trailing: Text(
+                      PrayerTimesService.formatTime12(row.$2),
+                      style: TextStyle(
+                        color: row.$1 == next.$1 ? const Color(0xFFD4AF37) : _txt,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          // بوصلة القبلة
+          Card(
+            color: _card,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: aligned ? Colors.green : const Color(0x55D4AF37), width: aligned ? 2 : 1),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('اتجاه القبلة الشريفة', style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 15)),
+                      Text(
+                        '${qiblaBearing.toStringAsFixed(1)}° من الشمال',
+                        style: const TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: 170,
+                    height: 170,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Container(
+                          width: 164,
+                          height: 164,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(color: aligned ? Colors.green : const Color(0xFFD4AF37), width: 3),
+                            color: _isDark ? const Color(0xFF10241D) : const Color(0xFFF3EFE4),
+                          ),
+                        ),
+                        Transform.rotate(
+                          angle: ((relAngle ?? qiblaBearing) * math.pi) / 180.0,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.navigation,
+                                size: 64,
+                                color: aligned ? Colors.green : const Color(0xFF0B3B2E),
+                              ),
+                              const SizedBox(height: 4),
+                              const Text('الكعبة', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFD4AF37))),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    _compassHeading == null
+                        ? 'حرّك الهاتف بشكل رقم 8 لمعايرة البوصلة (أو وجّه السهم بزاوية ${qiblaBearing.round()}° من الشمال)'
+                        : aligned
+                            ? 'أنت متجه نحو القبلة تماماً ✓'
+                            : 'أدِر الهاتف حتى يشير السهم للأعلى (الفرق ${(relAngle! > 180 ? 360 - relAngle : relAngle).round()}°)',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: aligned ? FontWeight.bold : FontWeight.normal,
+                      color: aligned ? Colors.green : _subTxt,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════
+  // 4. التقويم الهجري والميلادي
+  // ═══════════════════════════════════════════════════════
+  Widget _buildHijriCalendarTab() {
+    final now = DateTime.now();
+    final todayHijri = HijriCalendarService.fromGregorian(now, dayOffset: _hijriOffset);
+    final firstDay = DateTime(_calendarMonth.year, _calendarMonth.month, 1);
+    final daysInMonth = DateTime(_calendarMonth.year, _calendarMonth.month + 1, 0).day;
+    final leadingBlanks = firstDay.weekday % 7; // الأحد=0 .. السبت=6
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [Color(0xFF0B3B2E), Color(0xFF145240)]),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFD4AF37), width: 1.4),
+            ),
+            child: Column(
+              children: [
+                Text(
+                  todayHijri.formatted,
+                  style: const TextStyle(color: Color(0xFFE5C158), fontSize: 22, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  HijriCalendarService.formatGregorian(now),
+                  style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                ),
+                if (todayHijri.isWhiteDay) ...[
+                  const SizedBox(height: 6),
+                  const Chip(
+                    label: Text('اليوم من الأيام البيض المباركة (يُستحب صيامها)', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                    backgroundColor: Color(0xFFE5C158),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          // ضبط إزاحة الهلال ±2
+          Card(
+            color: _card,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'ضبط رؤية الهلال (${_hijriOffset >= 0 ? "+$_hijriOffset" : "$_hijriOffset"} يوم):',
+                      style: TextStyle(color: _txt, fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.remove_circle_outline),
+                    onPressed: _hijriOffset > -2
+                        ? () {
+                            setState(() => _hijriOffset--);
+                            _storage.saveHijriDayOffset(_hijriOffset);
+                            _syncWidgetSilently();
+                          }
+                        : null,
+                  ),
+                  Text('$_hijriOffset', style: TextStyle(color: _txt, fontWeight: FontWeight.bold)),
+                  IconButton(
+                    icon: const Icon(Icons.add_circle_outline),
+                    onPressed: _hijriOffset < 2
+                        ? () {
+                            setState(() => _hijriOffset++);
+                            _storage.saveHijriDayOffset(_hijriOffset);
+                            _syncWidgetSilently();
+                          }
+                        : null,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          // تنقل الأشهر + شبكة التقويم
+          Card(
+            color: _card,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.chevron_right),
+                        onPressed: () => setState(() => _calendarMonth = DateTime(_calendarMonth.year, _calendarMonth.month - 1, 1)),
+                      ),
+                      Text(
+                        '${HijriCalendarService.gregorianMonths[_calendarMonth.month - 1]} ${_calendarMonth.year}',
+                        style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 15),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.chevron_left),
+                        onPressed: () => setState(() => _calendarMonth = DateTime(_calendarMonth.year, _calendarMonth.month + 1, 1)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      for (final d in ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'])
+                        Expanded(
+                          child: Center(
+                            child: Text(d, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _subTxt)),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: leadingBlanks + daysInMonth,
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 7,
+                      childAspectRatio: 0.92,
+                    ),
+                    itemBuilder: (_, idx) {
+                      if (idx < leadingBlanks) return const SizedBox.shrink();
+                      final dayNum = idx - leadingBlanks + 1;
+                      final dt = DateTime(_calendarMonth.year, _calendarMonth.month, dayNum);
+                      final h = HijriCalendarService.fromGregorian(dt, dayOffset: _hijriOffset);
+                      final isToday = dt.year == now.year && dt.month == now.month && dt.day == now.day;
+
+                      return Container(
+                        margin: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: isToday
+                              ? const Color(0xFF0B3B2E)
+                              : h.isWhiteDay
+                                  ? const Color(0x28D4AF37)
+                                  : Colors.transparent,
+                          borderRadius: BorderRadius.circular(8),
+                          border: isToday ? Border.all(color: const Color(0xFFE5C158), width: 1.5) : null,
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              '${h.day}',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: isToday ? const Color(0xFFE5C158) : _txt,
+                              ),
+                            ),
+                            Text(
+                              '$dayNum',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                color: isToday ? Colors.white70 : _subTxt,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(width: 12, height: 12, decoration: BoxDecoration(color: const Color(0x28D4AF37), borderRadius: BorderRadius.circular(3))),
+                      const SizedBox(width: 6),
+                      Text('الأيام البيض (13 - 14 - 15 هجري)', style: TextStyle(fontSize: 11.5, color: _subTxt)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          // المناسبات الإسلامية
+          Card(
+            color: _card,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+                  child: Text('أبرز المناسبات الإسلامية', style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 14)),
+                ),
+                for (final occ in HijriCalendarService.occasions)
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.star_outline, color: Color(0xFFD4AF37), size: 18),
+                    title: Text(occ.title, style: TextStyle(color: _txt, fontSize: 13)),
+                    trailing: Text(
+                      '${occ.day} ${HijriCalendarService.hijriMonths[occ.month - 1]}',
+                      style: const TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold, fontSize: 12),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════
+  // 5. إعدادات ودجت الشاشة الرئيسية (اختياري بالكامل)
+  // ═══════════════════════════════════════════════════════
+  Widget _buildWidgetSettingsTab() {
+    final now = DateTime.now();
+    final hijri = HijriCalendarService.fromGregorian(now, dayOffset: _hijriOffset);
+    final (lat, lng, tz, _) = _activeCoords();
+    final times = PrayerTimesService.calculate(date: now, lat: lat, lng: lng, tzOffsetHours: tz, method: _calcMethod);
+    final next = times.nextPrayer(now);
+    final sampleAyah = kWidgetAyahs[now.hour % kWidgetAyahs.length];
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // معاينة حيّة للودجت
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: [Color(0xFF0B3B2E), Color(0xFF07281F)],
+              ),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFFD4AF37), width: 1.5),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_wShowDate) ...[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(hijri.formatted, style: const TextStyle(color: Color(0xFFE5C158), fontWeight: FontWeight.bold, fontSize: 14)),
+                      Text(HijriCalendarService.formatGregorian(now), style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                if (_wShowAyah) ...[
+                  Text(
+                    sampleAyah.text,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.6, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '— ${sampleAyah.ref}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Color(0xFFE5C158), fontSize: 11.5),
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                if (_wShowPrayers)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0x22E5C158),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      'الصلاة القادمة: ${next.$1} (${PrayerTimesService.formatTime12(next.$2)})',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Color(0xFFE5C158), fontSize: 12.5, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            color: _card,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            child: Column(
+              children: [
+                SwitchListTile(
+                  activeColor: const Color(0xFF0B3B2E),
+                  title: Text('إظهار الآية القرآنية المتجددة', style: TextStyle(color: _txt, fontWeight: FontWeight.w600)),
+                  value: _wShowAyah,
+                  onChanged: (v) {
+                    setState(() => _wShowAyah = v);
+                    _storage.saveWidgetShowAyah(v);
+                    _syncWidgetSilently();
+                  },
+                ),
+                SwitchListTile(
+                  activeColor: const Color(0xFF0B3B2E),
+                  title: Text('إظهار التاريخ الهجري والميلادي', style: TextStyle(color: _txt, fontWeight: FontWeight.w600)),
+                  value: _wShowDate,
+                  onChanged: (v) {
+                    setState(() => _wShowDate = v);
+                    _storage.saveWidgetShowDate(v);
+                    _syncWidgetSilently();
+                  },
+                ),
+                SwitchListTile(
+                  activeColor: const Color(0xFF0B3B2E),
+                  title: Text('إظهار مواقيت الصلاة والصلاة القادمة', style: TextStyle(color: _txt, fontWeight: FontWeight.w600)),
+                  value: _wShowPrayers,
+                  onChanged: (v) {
+                    setState(() => _wShowPrayers = v);
+                    _storage.saveWidgetShowPrayers(v);
+                    _syncWidgetSilently();
+                  },
+                ),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('مدة تجديد الآية في الودجت:', style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 13.5)),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final opt in [(1, 'كل ساعة'), (3, 'كل 3 ساعات'), (24, 'يومياً')])
+                            ChoiceChip(
+                              label: Text(opt.$2),
+                              selected: _wIntervalHours == opt.$1,
+                              selectedColor: const Color(0xFFE5C158),
+                              onSelected: (_) {
+                                setState(() => _wIntervalHours = opt.$1);
+                                _storage.saveWidgetIntervalHours(opt.$1);
+                                _syncWidgetSilently();
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0B3B2E),
+                foregroundColor: const Color(0xFFE5C158),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+              icon: const Icon(Icons.refresh),
+              label: const Text('تحديث الودجت الآن وتبديل الآية', style: TextStyle(fontWeight: FontWeight.bold)),
+              onPressed: () async {
+                await _syncWidgetSilently(forceNextAyah: true);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('تم تحديث ودجت الشاشة الرئيسية بنجاح ✓')),
+                  );
+                }
+              },
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0x18D4AF37),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0x66D4AF37)),
+            ),
+            child: Text(
+              'لإضافة الودجت إلى الشاشة الرئيسية لهاتفك: اضغط مطوّلاً على مساحة فارغة في شاشة الهاتف ← اختر «الأدوات المصغّرة (Widgets)» ← ابحث عن «مصحف العابد» واسحبه للشاشة.',
+              style: TextStyle(color: _txt, fontSize: 12.5, height: 1.6),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

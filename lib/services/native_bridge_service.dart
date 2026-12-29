@@ -1,0 +1,165 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart';
+
+/// جسر موحد لقنوات أندرويد الأصلية (بدون أي مكتبات خارجية إضافية)
+class NativeBridgeService {
+  static final NativeBridgeService instance = NativeBridgeService._();
+  NativeBridgeService._() {
+    _nativeChannel.setMethodCallHandler(_handleNativeCall);
+  }
+
+  static const MethodChannel _orientationChannel =
+      MethodChannel('com.alabad.mushaf/orientation');
+  static const MethodChannel _nativeChannel =
+      MethodChannel('com.alabad.mushaf/native');
+
+  final StreamController<String> _volumeKeyCtrl = StreamController<String>.broadcast();
+  final StreamController<double> _compassCtrl = StreamController<double>.broadcast();
+  final StreamController<int> _openPageCtrl = StreamController<int>.broadcast();
+
+  Stream<String> get volumeKeyStream => _volumeKeyCtrl.stream;
+  Stream<double> get compassHeadingStream => _compassCtrl.stream;
+  Stream<int> get openPageStream => _openPageCtrl.stream;
+
+  Future<dynamic> _handleNativeCall(MethodCall call) async {
+    switch (call.method) {
+      case 'onVolumeKey':
+        final dir = call.arguments as String?;
+        if (dir != null) _volumeKeyCtrl.add(dir);
+        return true;
+      case 'onCompassHeading':
+        final h = (call.arguments as num?)?.toDouble();
+        if (h != null) _compassCtrl.add(h);
+        return true;
+      case 'onOpenWirdPage':
+        final p = (call.arguments as num?)?.toInt();
+        if (p != null && p >= 1 && p <= 604) _openPageCtrl.add(p);
+        return true;
+      default:
+        return null;
+    }
+  }
+
+  Future<void> setSensorAutoRotate(bool enabled) async {
+    if (kIsWeb) return;
+    try {
+      await _orientationChannel.invokeMethod('setSensorAutoRotate', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  Future<void> setVolumeKeysEnabled(bool enabled) async {
+    if (kIsWeb) return;
+    try {
+      await _nativeChannel.invokeMethod('setVolumeKeysEnabled', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  Future<bool> startCompass() async {
+    if (kIsWeb) return false;
+    try {
+      final ok = await _nativeChannel.invokeMethod<bool>('startCompass');
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> stopCompass() async {
+    if (kIsWeb) return;
+    try {
+      await _nativeChannel.invokeMethod('stopCompass');
+    } catch (_) {}
+  }
+
+  /// يطلب إذن الموقع لحظة النقر فقط ويعيد الإحداثيات أو null
+  Future<(double lat, double lng)?> getCurrentLocation() async {
+    if (kIsWeb) return null;
+    try {
+      final res = await _nativeChannel.invokeMethod<Map<dynamic, dynamic>>('getCurrentLocation');
+      if (res == null) return null;
+      final lat = (res['lat'] as num?)?.toDouble();
+      final lng = (res['lng'] as num?)?.toDouble();
+      if (lat == null || lng == null) return null;
+      return (lat, lng);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<int?> consumeLaunchWirdPage() async {
+    if (kIsWeb) return null;
+    try {
+      final p = await _nativeChannel.invokeMethod<int>('consumeLaunchWirdPage');
+      return (p != null && p >= 1 && p <= 604) ? p : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// جدولة إشعار الورد اليومي المحلي (مع طلب إذن الإشعارات عند التفعيل فقط)
+  Future<bool> scheduleWirdReminder({
+    required bool enabled,
+    required int hour,
+    required int minute,
+    required List<int> weekdays, // 1=Mon .. 7=Sun
+    required int targetPage,
+    required String title,
+    required String body,
+  }) async {
+    if (kIsWeb) return false;
+    try {
+      final ok = await _nativeChannel.invokeMethod<bool>('scheduleWirdReminder', {
+        'enabled': enabled,
+        'hour': hour,
+        'minute': minute,
+        'weekdays': weekdays,
+        'targetPage': targetPage,
+        'title': title,
+        'body': body,
+      });
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// تحديث إعدادات وبيانات ودجت الشاشة الرئيسية فوراً
+  Future<bool> updateWidgetData({
+    required bool showAyah,
+    required bool showDate,
+    required bool showPrayers,
+    required int intervalHours, // 1, 3, 24
+    required String hijriDate,
+    required String gregorianDate,
+    required String nextPrayerName,
+    required String nextPrayerTime,
+    required String prayersSummary,
+    required String cityName,
+    required List<String> ayahTexts,
+    required List<String> ayahRefs,
+    bool forceNextAyah = false,
+  }) async {
+    if (kIsWeb) return false;
+    try {
+      final ok = await _nativeChannel.invokeMethod<bool>('updateWidgetData', {
+        'showAyah': showAyah,
+        'showDate': showDate,
+        'showPrayers': showPrayers,
+        'intervalHours': intervalHours,
+        'hijriDate': hijriDate,
+        'gregorianDate': gregorianDate,
+        'nextPrayerName': nextPrayerName,
+        'nextPrayerTime': nextPrayerTime,
+        'prayersSummary': prayersSummary,
+        'cityName': cityName,
+        'ayahTexts': ayahTexts,
+        'ayahRefs': ayahRefs,
+        'forceNextAyah': forceNextAyah,
+      });
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+}

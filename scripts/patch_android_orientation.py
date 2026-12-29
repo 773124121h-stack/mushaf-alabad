@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Injects native Android MethodChannel into MainActivity.kt for sensor-based auto-rotate."""
+"""
+Injects native Android Kotlin code & Widget XML resources for Mushaf Al-Abad V1.1.0:
+- Sensor-based auto-rotate (MethodChannel com.alabad.mushaf/orientation)
+- Volume-key page turning (onKeyDown intercept)
+- Magnetic Qibla compass (SensorManager)
+- Optional on-demand GPS location (LocationManager)
+- Local daily Wird reminder notifications (AlarmManager + WirdAlarmReceiver)
+- Configurable Home Screen Widget (MushafWidgetProvider + XML layout/drawable/info)
+"""
 import glob
 import os
 import re
@@ -9,25 +17,88 @@ if not kt_files:
     raise SystemExit("ERROR: MainActivity.kt not found under android/app/src/main/kotlin")
 
 kt_path = kt_files[0]
+kt_dir = os.path.dirname(kt_path)
 with open(kt_path, "r", encoding="utf-8") as f:
     orig = f.read()
 
-pkg_match = re.search(r"^package\s+[^\r\n]+", orig, re.M)
-pkg_line = pkg_match.group(0) if pkg_match else "package com.alabad.mushaf_alabad"
+pkg_match = re.search(r"^package\s+([^\r\n]+)", orig, re.M)
+pkg_name = pkg_match.group(1).strip() if pkg_match else "com.alabad.mushaf_alabad"
+pkg_line = f"package {pkg_name}"
 
-kt_code = f"""{pkg_line}
+# 1. Write MainActivity.kt
+main_activity_kt = f"""{pkg_line}
 
+import android.Manifest
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
+import android.os.Bundle
+import android.view.KeyEvent
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
+import java.util.Calendar
 
-class MainActivity : FlutterActivity() {{
-    private val CHANNEL = "com.alabad.mushaf/orientation"
+class MainActivity : FlutterActivity(), SensorEventListener {{
+    private val ORIENTATION_CHANNEL = "com.alabad.mushaf/orientation"
+    private val NATIVE_CHANNEL = "com.alabad.mushaf/native"
+    private var nativeChannel: MethodChannel? = null
+
+    private var volumeKeysEnabled: Boolean = false
+    private var launchWirdPage: Int? = null
+
+    private var sensorManager: SensorManager? = null
+    private var accelData: FloatArray? = null
+    private var magnetData: FloatArray? = null
+    private var compassListening: Boolean = false
+    private var lastHeadingSent: Long = 0L
+
+    private var pendingLocationResult: MethodChannel.Result? = null
+    private val REQ_LOCATION = 4011
+    private val REQ_NOTIF = 4012
+
+    override fun onCreate(savedInstanceState: Bundle?) {{
+        super.onCreate(savedInstanceState)
+        extractWirdPage(intent)
+    }}
+
+    override fun onNewIntent(intent: Intent) {{
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val p = extractWirdPage(intent)
+        if (p != null) {{
+            nativeChannel?.invokeMethod("onOpenWirdPage", p)
+        }}
+    }}
+
+    private fun extractWirdPage(intent: Intent?): Int? {{
+        val p = intent?.getIntExtra("wird_target_page", -1) ?: -1
+        if (p in 1..604) {{
+            launchWirdPage = p
+            return p
+        }}
+        return null
+    }}
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ORIENTATION_CHANNEL)
             .setMethodCallHandler {{ call, result ->
                 when (call.method) {{
                     "setSensorAutoRotate" -> {{
@@ -42,11 +113,655 @@ class MainActivity : FlutterActivity() {{
                     else -> result.notImplemented()
                 }}
             }}
+
+        nativeChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NATIVE_CHANNEL)
+        nativeChannel?.setMethodCallHandler {{ call, result ->
+            when (call.method) {{
+                "setVolumeKeysEnabled" -> {{
+                    volumeKeysEnabled = call.argument<Boolean>("enabled") ?: false
+                    result.success(true)
+                }}
+                "consumeLaunchWirdPage" -> {{
+                    val p = launchWirdPage
+                    launchWirdPage = null
+                    result.success(p)
+                }}
+                "startCompass" -> {{
+                    result.success(startCompassSensors())
+                }}
+                "stopCompass" -> {{
+                    stopCompassSensors()
+                    result.success(true)
+                }}
+                "getCurrentLocation" -> {{
+                    handleGetLocation(result)
+                }}
+                "scheduleWirdReminder" -> {{
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    val hour = call.argument<Int>("hour") ?: 20
+                    val minute = call.argument<Int>("minute") ?: 0
+                    val weekdays = call.argument<List<Int>>("weekdays") ?: listOf(1, 2, 3, 4, 5, 6, 7)
+                    val targetPage = call.argument<Int>("targetPage") ?: 1
+                    val title = call.argument<String>("title") ?: "حان موعد وردك القرآني"
+                    val body = call.argument<String>("body") ?: "اضغط لفتح مصحف العابد"
+                    if (enabled && Build.VERSION.SDK_INT >= 33) {{
+                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                            != PackageManager.PERMISSION_GRANTED
+                        ) {{
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                REQ_NOTIF
+                            )
+                        }}
+                    }}
+                    scheduleWirdAlarm(this, enabled, hour, minute, weekdays, targetPage, title, body)
+                    result.success(true)
+                }}
+                "updateWidgetData" -> {{
+                    val prefs = getSharedPreferences("mushaf_widget_prefs", Context.MODE_PRIVATE)
+                    val editor = prefs.edit()
+                    editor.putBoolean("show_ayah", call.argument<Boolean>("showAyah") ?: true)
+                    editor.putBoolean("show_date", call.argument<Boolean>("showDate") ?: true)
+                    editor.putBoolean("show_prayers", call.argument<Boolean>("showPrayers") ?: true)
+                    editor.putInt("interval_hours", call.argument<Int>("intervalHours") ?: 1)
+                    editor.putString("hijri_date", call.argument<String>("hijriDate") ?: "")
+                    editor.putString("gregorian_date", call.argument<String>("gregorianDate") ?: "")
+                    editor.putString("next_prayer_name", call.argument<String>("nextPrayerName") ?: "")
+                    editor.putString("next_prayer_time", call.argument<String>("nextPrayerTime") ?: "")
+                    editor.putString("prayers_summary", call.argument<String>("prayersSummary") ?: "")
+                    editor.putString("city_name", call.argument<String>("cityName") ?: "")
+                    val texts = call.argument<List<String>>("ayahTexts")
+                    val refs = call.argument<List<String>>("ayahRefs")
+                    if (texts != null && refs != null && texts.isNotEmpty()) {{
+                        editor.putString("ayah_texts_json", JSONArray(texts).toString())
+                        editor.putString("ayah_refs_json", JSONArray(refs).toString())
+                    }}
+                    val forceNext = call.argument<Boolean>("forceNextAyah") ?: false
+                    if (forceNext) {{
+                        val curIdx = prefs.getInt("ayah_index", 0)
+                        editor.putInt("ayah_index", curIdx + 1)
+                        editor.putLong("last_ayah_switch_ms", System.currentTimeMillis())
+                    }}
+                    editor.apply()
+                    MushafWidgetProvider.refreshAllWidgets(this)
+                    result.success(true)
+                }}
+                else -> result.notImplemented()
+            }}
+        }}
+    }}
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {{
+        if (volumeKeysEnabled) {{
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {{
+                nativeChannel?.invokeMethod("onVolumeKey", "down")
+                return true
+            }}
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {{
+                nativeChannel?.invokeMethod("onVolumeKey", "up")
+                return true
+            }}
+        }}
+        return super.onKeyDown(keyCode, event)
+    }}
+
+    private fun startCompassSensors(): Boolean {{
+        val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return false
+        sensorManager = sm
+        val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val magnet = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+        if (accel == null || magnet == null) return false
+        sm.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI)
+        sm.registerListener(this, magnet, SensorManager.SENSOR_DELAY_UI)
+        compassListening = true
+        return true
+    }}
+
+    private fun stopCompassSensors() {{
+        if (compassListening) {{
+            sensorManager?.unregisterListener(this)
+            compassListening = false
+        }}
+    }}
+
+    override fun onPause() {{
+        super.onPause()
+        stopCompassSensors()
+    }}
+
+    override fun onSensorChanged(event: SensorEvent) {{
+        if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {{
+            accelData = event.values.clone()
+        }} else if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) {{
+            magnetData = event.values.clone()
+        }}
+        val a = accelData ?: return
+        val m = magnetData ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastHeadingSent < 80) return
+        val rMat = FloatArray(9)
+        val iMat = FloatArray(9)
+        if (SensorManager.getRotationMatrix(rMat, iMat, a, m)) {{
+            val orient = FloatArray(3)
+            SensorManager.getOrientation(rMat, orient)
+            val az = ((Math.toDegrees(orient[0].toDouble()) + 360.0) % 360.0)
+            lastHeadingSent = now
+            nativeChannel?.invokeMethod("onCompassHeading", az)
+        }}
+    }}
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {{}}
+
+    private fun handleGetLocation(result: MethodChannel.Result) {{
+        val fineOk = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarseOk = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fineOk && !coarseOk) {{
+            pendingLocationResult = result
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION),
+                REQ_LOCATION
+            )
+            return
+        }}
+        returnLastKnownLocation(result)
+    }}
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {{
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_LOCATION) {{
+            val res = pendingLocationResult
+            pendingLocationResult = null
+            if (res != null) {{
+                val granted = grantResults.any {{ it == PackageManager.PERMISSION_GRANTED }}
+                if (granted) {{
+                    returnLastKnownLocation(res)
+                }} else {{
+                    res.success(null)
+                }}
+            }}
+        }}
+    }}
+
+    @Suppress("MissingPermission")
+    private fun returnLastKnownLocation(result: MethodChannel.Result) {{
+        try {{
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            if (lm == null) {{
+                result.success(null)
+                return
+            }}
+            val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+            var best: Location? = null
+            for (p in providers) {{
+                try {{
+                    val loc = lm.getLastKnownLocation(p)
+                    if (loc != null && (best == null || loc.time > best.time)) {{
+                        best = loc
+                    }}
+                }} catch (_: Exception) {{}}
+            }}
+            if (best != null) {{
+                result.success(mapOf("lat" to best.latitude, "lng" to best.longitude))
+            }} else {{
+                result.success(null)
+            }}
+        }} catch (_: Exception) {{
+            result.success(null)
+        }}
+    }}
+
+    companion object {{
+        fun scheduleWirdAlarm(
+            context: Context,
+            enabled: Boolean,
+            hour: Int,
+            minute: Int,
+            weekdays: List<Int>,
+            targetPage: Int,
+            title: String,
+            body: String
+        ) {{
+            val prefs = context.getSharedPreferences("mushaf_wird_prefs", Context.MODE_PRIVATE)
+            prefs.edit()
+                .putBoolean("enabled", enabled)
+                .putInt("hour", hour)
+                .putInt("minute", minute)
+                .putString("weekdays", weekdays.joinToString(","))
+                .putInt("target_page", targetPage)
+                .putString("title", title)
+                .putString("body", body)
+                .apply()
+
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val intent = Intent(context, WirdAlarmReceiver::class.java)
+            val pi = PendingIntent.getBroadcast(
+                context,
+                7011,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            am.cancel(pi)
+            if (!enabled) return
+
+            val cal = Calendar.getInstance().apply {{
+                set(Calendar.HOUR_OF_DAY, hour)
+                set(Calendar.MINUTE, minute)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (timeInMillis <= System.currentTimeMillis()) {{
+                    add(Calendar.DAY_OF_YEAR, 1)
+                }}
+            }}
+            am.setInexactRepeating(
+                AlarmManager.RTC_WAKEUP,
+                cal.timeInMillis,
+                AlarmManager.INTERVAL_DAY,
+                pi
+            )
+        }}
+    }}
+}}
+"""
+
+# 2. Write WirdAlarmReceiver.kt
+wird_receiver_kt = f"""{pkg_line}
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import java.util.Calendar
+
+class WirdAlarmReceiver : BroadcastReceiver() {{
+    override fun onReceive(context: Context, intent: Intent?) {{
+        val prefs = context.getSharedPreferences("mushaf_wird_prefs", Context.MODE_PRIVATE)
+        val enabled = prefs.getBoolean("enabled", false)
+        if (!enabled) return
+
+        val hour = prefs.getInt("hour", 20)
+        val minute = prefs.getInt("minute", 0)
+        val daysRaw = prefs.getString("weekdays", "1,2,3,4,5,6,7") ?: "1,2,3,4,5,6,7"
+        val weekdays = daysRaw.split(",").mapNotNull {{ it.trim().toIntOrNull() }}
+        val targetPage = prefs.getInt("target_page", 1)
+        val title = prefs.getString("title", "حان موعد وردك القرآني اليومي") ?: "حان موعد وردك القرآني اليومي"
+        val body = prefs.getString("body", "اضغط لفتح مصحف العابد عند صفحة $targetPage") ?: "اضغط لفتح مصحف العابد"
+
+        if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {{
+            MainActivity.scheduleWirdAlarm(context, true, hour, minute, weekdays, targetPage, title, body)
+            return
+        }}
+
+        // Convert Calendar.DAY_OF_WEEK (Sun=1..Sat=7) to ISO (Mon=1..Sun=7)
+        val calDow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+        val isoDow = if (calDow == Calendar.SUNDAY) 7 else (calDow - 1)
+        if (weekdays.isNotEmpty() && !weekdays.contains(isoDow)) return
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val channelId = "mushaf_wird_channel"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+            val ch = NotificationChannel(
+                channelId,
+                "تذكير الورد اليومي",
+                NotificationManager.IMPORTANCE_DEFAULT
+            )
+            nm.createNotificationChannel(ch)
+        }}
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {{
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("wird_target_page", targetPage)
+        }}
+        val pi = PendingIntent.getActivity(
+            context,
+            7012,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notif = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(context.applicationInfo.icon)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+
+        nm.notify(7015, notif)
+    }}
+}}
+"""
+
+# 3. Write MushafWidgetProvider.kt
+widget_provider_kt = f"""{pkg_line}
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.view.View
+import android.widget.RemoteViews
+import org.json.JSONArray
+
+class MushafWidgetProvider : AppWidgetProvider() {{
+
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {{
+        for (id in appWidgetIds) {{
+            updateSingleWidget(context, appWidgetManager, id, forceNext = false)
+        }}
+    }}
+
+    override fun onReceive(context: Context, intent: Intent) {{
+        super.onReceive(context, intent)
+        if (intent.action == ACTION_NEXT_AYAH) {{
+            val mgr = AppWidgetManager.getInstance(context)
+            val ids = mgr.getAppWidgetIds(ComponentName(context, MushafWidgetProvider::class.java))
+            for (id in ids) {{
+                updateSingleWidget(context, mgr, id, forceNext = true)
+            }}
+        }}
+    }}
+
+    companion object {{
+        const val ACTION_NEXT_AYAH = "com.alabad.mushaf.ACTION_WIDGET_NEXT_AYAH"
+
+        fun refreshAllWidgets(context: Context) {{
+            val mgr = AppWidgetManager.getInstance(context)
+            val ids = mgr.getAppWidgetIds(ComponentName(context, MushafWidgetProvider::class.java))
+            for (id in ids) {{
+                updateSingleWidget(context, mgr, id, forceNext = false)
+            }}
+        }}
+
+        private fun updateSingleWidget(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetId: Int,
+            forceNext: Boolean
+        ) {{
+            val prefs = context.getSharedPreferences("mushaf_widget_prefs", Context.MODE_PRIVATE)
+            val showAyah = prefs.getBoolean("show_ayah", true)
+            val showDate = prefs.getBoolean("show_date", true)
+            val showPrayers = prefs.getBoolean("show_prayers", true)
+            val intervalHours = prefs.getInt("interval_hours", 1).coerceAtLeast(1)
+
+            val hijri = prefs.getString("hijri_date", "مصحف العابد") ?: "مصحف العابد"
+            val greg = prefs.getString("gregorian_date", "افتح التطبيق لتحديث التاريخ") ?: ""
+            val nextName = prefs.getString("next_prayer_name", "") ?: ""
+            val nextTime = prefs.getString("next_prayer_time", "") ?: ""
+
+            val textsJson = prefs.getString("ayah_texts_json", null)
+            val refsJson = prefs.getString("ayah_refs_json", null)
+            var ayahText = "﴿أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ﴾"
+            var ayahRef = "الرعد: 28"
+
+            if (textsJson != null && refsJson != null) {{
+                try {{
+                    val tArr = JSONArray(textsJson)
+                    val rArr = JSONArray(refsJson)
+                    if (tArr.length() > 0) {{
+                        val nowMs = System.currentTimeMillis()
+                        val lastSwitch = prefs.getLong("last_ayah_switch_ms", 0L)
+                        var idx = prefs.getInt("ayah_index", 0)
+                        val intervalMs = intervalHours.toLong() * 3600L * 1000L
+                        if (forceNext || (nowMs - lastSwitch) >= intervalMs) {{
+                            idx = (idx + 1) % tArr.length()
+                            prefs.edit()
+                                .putInt("ayah_index", idx)
+                                .putLong("last_ayah_switch_ms", nowMs)
+                                .apply()
+                        }}
+                        val safeIdx = ((idx % tArr.length()) + tArr.length()) % tArr.length()
+                        ayahText = tArr.optString(safeIdx, ayahText)
+                        ayahRef = rArr.optString(safeIdx, ayahRef)
+                    }}
+                }} catch (_: Exception) {{}}
+            }}
+
+            val views = RemoteViews(context.packageName, R.layout.mushaf_widget_layout)
+            views.setViewVisibility(R.id.widget_date_row, if (showDate) View.VISIBLE else View.GONE)
+            views.setTextViewText(R.id.widget_hijri, hijri)
+            views.setTextViewText(R.id.widget_greg, greg)
+
+            views.setViewVisibility(R.id.widget_ayah_box, if (showAyah) View.VISIBLE else View.GONE)
+            views.setTextViewText(R.id.widget_ayah_text, ayahText)
+            views.setTextViewText(R.id.widget_ayah_ref, "— $ayahRef")
+
+            val hasPrayer = showPrayers && nextName.isNotEmpty()
+            views.setViewVisibility(R.id.widget_prayer_bar, if (hasPrayer) View.VISIBLE else View.GONE)
+            if (hasPrayer) {{
+                views.setTextViewText(R.id.widget_prayer_text, "الصلاة القادمة: $nextName ($nextTime)")
+            }}
+
+            val openIntent = Intent(context, MainActivity::class.java).apply {{
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }}
+            val openPi = PendingIntent.getActivity(
+                context,
+                8011,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.widget_root, openPi)
+
+            val nextIntent = Intent(context, MushafWidgetProvider::class.java).apply {{
+                action = ACTION_NEXT_AYAH
+            }}
+            val nextPi = PendingIntent.getBroadcast(
+                context,
+                8012,
+                nextIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.widget_btn_refresh, nextPi)
+
+            appWidgetManager.updateAppWidget(appWidgetId, views)
+        }}
     }}
 }}
 """
 
 with open(kt_path, "w", encoding="utf-8") as f:
-    f.write(kt_code)
+    f.write(main_activity_kt)
+with open(os.path.join(kt_dir, "WirdAlarmReceiver.kt"), "w", encoding="utf-8") as f:
+    f.write(wird_receiver_kt)
+with open(os.path.join(kt_dir, "MushafWidgetProvider.kt"), "w", encoding="utf-8") as f:
+    f.write(widget_provider_kt)
 
-print(f"Patched {kt_path} with sensor auto-rotate MethodChannel.")
+# 4. Write Widget XML resources
+res_dir = "android/app/src/main/res"
+os.makedirs(os.path.join(res_dir, "drawable"), exist_ok=True)
+os.makedirs(os.path.join(res_dir, "layout"), exist_ok=True)
+os.makedirs(os.path.join(res_dir, "xml"), exist_ok=True)
+
+widget_bg_xml = """<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="135"
+        android:startColor="#0B3B2E"
+        android:endColor="#06241B" />
+    <corners android:radius="18dp" />
+    <stroke
+        android:width="1.5dp"
+        android:color="#D4AF37" />
+</shape>
+"""
+
+widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:layoutDirection="rtl"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:id="@+id/widget_date_row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_hijri"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="مصحف العابد"
+            android:textColor="#E5C158"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_greg"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:text=""
+            android:textColor="#CCFFFFFF"
+            android:textSize="10.5sp" />
+
+        <TextView
+            android:id="@+id/widget_btn_refresh"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="6dp"
+            android:paddingEnd="4dp"
+            android:text="↻"
+            android:textColor="#E5C158"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_ayah_box"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingTop="6dp"
+        android:paddingBottom="4dp">
+
+        <TextView
+            android:id="@+id/widget_ayah_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="3"
+            android:text="﴿أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ﴾"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_ayah_ref"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:paddingTop="2dp"
+            android:text="— الرعد: 28"
+            android:textColor="#E5C158"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_prayer_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:paddingTop="4dp">
+
+        <TextView
+            android:id="@+id/widget_prayer_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text=""
+            android:textColor="#E5C158"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>
+"""
+
+widget_info_xml = """<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="250dp"
+    android:minHeight="110dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="3600000"
+    android:initialLayout="@layout/mushaf_widget_layout"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen" />
+"""
+
+with open(os.path.join(res_dir, "drawable", "widget_bg.xml"), "w", encoding="utf-8") as f:
+    f.write(widget_bg_xml)
+with open(os.path.join(res_dir, "layout", "mushaf_widget_layout.xml"), "w", encoding="utf-8") as f:
+    f.write(widget_layout_xml)
+with open(os.path.join(res_dir, "xml", "mushaf_widget_info.xml"), "w", encoding="utf-8") as f:
+    f.write(widget_info_xml)
+
+# 5. Patch AndroidManifest.xml with permissions & receivers
+manifest_path = "android/app/src/main/AndroidManifest.xml"
+if os.path.exists(manifest_path):
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        mtxt = f.read()
+
+    extra_perms = [
+        '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>',
+        '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>',
+        '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>',
+        '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>',
+    ]
+    for p in extra_perms:
+        if p not in mtxt:
+            mtxt = mtxt.replace("<application", p + "\n    <application", 1)
+
+    receivers_xml = """
+        <receiver
+            android:name=".WirdAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".MushafWidgetProvider"
+            android:exported="true"
+            android:label="مصحف العابد">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.alabad.mushaf.ACTION_WIDGET_NEXT_AYAH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/mushaf_widget_info" />
+        </receiver>
+"""
+    if "WirdAlarmReceiver" not in mtxt:
+        mtxt = mtxt.replace("</application>", receivers_xml + "\n    </application>", 1)
+
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        f.write(mtxt)
+
+print(f"Patched {kt_path} + WirdAlarmReceiver + MushafWidgetProvider + Widget XML + AndroidManifest.")
