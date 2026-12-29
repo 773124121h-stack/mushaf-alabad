@@ -475,8 +475,6 @@ class StorageService {
   static const _kSkipAllHints = 'ui_skip_all_hints';
   static const _kSeenHints = 'ui_seen_hints';
   static const _kKhatmahPage = 'khatmah_primary_page';
-  static const _kStreakDays = 'reading_streak_days';
-  static const _kStreakLastDate = 'reading_streak_last_date';
   static const _kTodayPagesCount = 'reading_today_pages';
 
   Future<int> getTasbihTotal() async => (await SharedPreferences.getInstance()).getInt(_kTasbihTotal) ?? 0;
@@ -637,7 +635,7 @@ class StorageService {
   Future<void> resetDisplaySettingsToDefaults() async {
     final p = await SharedPreferences.getInstance();
     await p.setString(_kScrollMode, 'horizontal');
-    await saveTheme('day');
+    await saveReadingTheme('day');
     await p.setDouble(_kBrightness, 1.0);
     await p.setBool(_kLandscapeReading, false);
     await p.setBool(_kHideStatusBar, false);

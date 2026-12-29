@@ -7297,7 +7297,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                           onPressed: () {
                             final next = _readingTheme == 'night' ? 'day' : 'night';
                             setState(() => _readingTheme = next);
-                            _storage.saveTheme(next);
+                            _storage.saveReadingTheme(next);
                             _persistAllState();
                           },
                         ),

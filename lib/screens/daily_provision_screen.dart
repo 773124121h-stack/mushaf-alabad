@@ -970,7 +970,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     return '';
   }
 
-  Future<void> _applyAdhanSchedule(DailyPrayerTimes times) async {
+  Future<void> _applyAdhanSchedule(PrayerDayTimes times) async {
     await _storage.saveAdhanEnabled(_adhanEnabled);
     await _storage.saveAdhanDurationSec(_adhanDurationSec);
     await _storage.saveAdhanMuezzinId(_adhanMuezzinId);
@@ -1000,7 +1000,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     }
   }
 
-  Widget _buildOptionalAdhanCard(DailyPrayerTimes times) {
+  Widget _buildOptionalAdhanCard(PrayerDayTimes times) {
     const pNames = ['الفجر', 'الظهر', 'العصر', 'المغرب', 'العشاء'];
     final mask = _adhanPrayersMask.padRight(5, '1');
     return Card(
