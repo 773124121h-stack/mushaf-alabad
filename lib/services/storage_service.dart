@@ -460,6 +460,7 @@ class StorageService {
   static const _kWidgetShowDate = 'widget_show_date';
   static const _kWidgetShowPrayers = 'widget_show_prayers';
   static const _kWidgetIntervalHours = 'widget_interval_hours';
+  static const _kWidgetTheme = 'widget_theme_mode';
 
   Future<int> getTasbihTotal() async => (await SharedPreferences.getInstance()).getInt(_kTasbihTotal) ?? 0;
   Future<void> saveTasbihTotal(int v) async => (await SharedPreferences.getInstance()).setInt(_kTasbihTotal, v);
@@ -516,4 +517,7 @@ class StorageService {
 
   Future<int> getWidgetIntervalHours() async => (await SharedPreferences.getInstance()).getInt(_kWidgetIntervalHours) ?? 1;
   Future<void> saveWidgetIntervalHours(int h) async => (await SharedPreferences.getInstance()).setInt(_kWidgetIntervalHours, h);
+
+  Future<String> getWidgetTheme() async => (await SharedPreferences.getInstance()).getString(_kWidgetTheme) ?? 'auto';
+  Future<void> saveWidgetTheme(String t) async => (await SharedPreferences.getInstance()).setString(_kWidgetTheme, t);
 }

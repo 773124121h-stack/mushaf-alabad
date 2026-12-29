@@ -1,4 +1,4 @@
-/// التقويم الهجري والميلادي (100% دون إنترنت مع إزاحة الهلال ±2 يوم والأيام البيض والمناسبات)
+/// التقويم الهجري والميلادي (100% دون إنترنت — التقويم الهجري هو الأساسي مع إزاحة الهلال ±2 يوم والأيام البيض والمناسبات)
 
 class HijriDate {
   final int year;
@@ -10,6 +10,12 @@ class HijriDate {
   String get monthName => HijriCalendarService.hijriMonths[(month - 1).clamp(0, 11)];
   String get formatted => '$day $monthName $year هـ';
   bool get isWhiteDay => day == 13 || day == 14 || day == 15;
+}
+
+class HijriMonthDay {
+  final HijriDate hijri;
+  final DateTime gregorian;
+  const HijriMonthDay({required this.hijri, required this.gregorian});
 }
 
 class IslamicOccasion {
@@ -87,6 +93,39 @@ class HijriCalendarService {
     return _julianDayToHijri(jd);
   }
 
+  /// تحويل هجري إلى ميلادي (مع مراعاة إزاحة الرؤية العكسية)
+  static DateTime toGregorian(int hYear, int hMonth, int hDay, {int dayOffset = 0}) {
+    final jd = _hijriToJulianDay(hYear, hMonth, hDay);
+    final base = _julianDayToGregorian(jd);
+    return base.subtract(Duration(days: dayOffset));
+  }
+
+  /// إرجاع جميع أيام الشهر الهجري مرتبة من 1 إلى 29 أو 30 مع اليوم الميلادي المقابل لكل يوم
+  static List<HijriMonthDay> getHijriMonthDays(int hYear, int hMonth, {int dayOffset = 0}) {
+    final firstGreg = toGregorian(hYear, hMonth, 1, dayOffset: dayOffset);
+    // ضبط دقيق لضمان أن اليوم الأول يطابق 1 من الشهر المطلوب تماماً
+    DateTime start = firstGreg;
+    for (int delta = -2; delta <= 2; delta++) {
+      final cand = firstGreg.add(Duration(days: delta));
+      final h = fromGregorian(cand, dayOffset: dayOffset);
+      if (h.year == hYear && h.month == hMonth && h.day == 1) {
+        start = cand;
+        break;
+      }
+    }
+    final days = <HijriMonthDay>[];
+    for (int i = 0; i < 31; i++) {
+      final g = start.add(Duration(days: i));
+      final h = fromGregorian(g, dayOffset: dayOffset);
+      if (h.year == hYear && h.month == hMonth) {
+        days.add(HijriMonthDay(hijri: h, gregorian: g));
+      } else if (days.isNotEmpty) {
+        break;
+      }
+    }
+    return days;
+  }
+
   static String? occasionFor(HijriDate h) {
     for (final o in occasions) {
       if (o.month == h.month && o.day == h.day) return o.title;
@@ -105,6 +144,30 @@ class HijriCalendarService {
         (yy ~/ 100) +
         (yy ~/ 400) -
         32045;
+  }
+
+  static DateTime _julianDayToGregorian(int jd) {
+    final int l = jd + 68569;
+    final int n = (4 * l) ~/ 146097;
+    final int l2 = l - ((146097 * n + 3) ~/ 4);
+    final int i = (4000 * (l2 + 1)) ~/ 1461001;
+    final int l3 = l2 - ((1461 * i) ~/ 4) + 31;
+    final int j = (80 * l3) ~/ 2447;
+    final int day = l3 - ((2447 * j) ~/ 80);
+    final int l4 = j ~/ 11;
+    final int month = j + 2 - 12 * l4;
+    final int year = 100 * (n - 49) + i + l4;
+    return DateTime(year, month, day);
+  }
+
+  static int _hijriToJulianDay(int y, int m, int d) {
+    return ((11 * y + 3) ~/ 30) +
+        354 * y +
+        30 * m -
+        ((m - 1) ~/ 2) +
+        d +
+        1948440 -
+        385;
   }
 
   static HijriDate _julianDayToHijri(int jd) {

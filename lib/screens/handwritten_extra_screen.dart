@@ -5,18 +5,18 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
-/// إحداثيات الإطار الخارجي الدقيقة لكل صفحة ملحقة مع هامش أمان كافٍ يمنع قص الزخرفة السفلية أو العلوية
+/// إحداثيات الإطار الخارجي الدقيقة المقاسة لكل صفحة ملحقة (ملء الشاشة تماماً على حدود الإطار دون فراغ أبيض أو أثر للرقم القديم)
 const Map<String, Rect> kExtraOuterBoxes = {
-  'pdf_003.webp': Rect.fromLTRB(0.0, 0.0, 1.0, 1.0),
-  'pdf_004.webp': Rect.fromLTRB(0.0, 0.0, 1.0, 1.0),
+  'pdf_003.webp': Rect.fromLTRB(0.012, 0.175, 0.988, 0.835),
+  'pdf_004.webp': Rect.fromLTRB(0.012, 0.175, 0.988, 0.835),
   'pdf_005.webp': Rect.fromLTRB(0.0, 0.0, 1.0, 1.0),
-  'pdf_610.webp': Rect.fromLTRB(0.115, 0.080, 0.885, 0.922),
-  'pdf_611.webp': Rect.fromLTRB(0.118, 0.086, 0.886, 0.926),
-  'pdf_612.webp': Rect.fromLTRB(0.116, 0.080, 0.885, 0.922),
-  'pdf_613.webp': Rect.fromLTRB(0.116, 0.080, 0.885, 0.922),
-  'pdf_614.webp': Rect.fromLTRB(0.120, 0.086, 0.888, 0.926),
-  'pdf_615.webp': Rect.fromLTRB(0.102, 0.020, 0.888, 0.926),
-  'pdf_616.webp': Rect.fromLTRB(0.115, 0.078, 0.898, 0.930),
+  'pdf_610.webp': Rect.fromLTRB(0.1230, 0.0878, 0.8760, 0.9044),
+  'pdf_611.webp': Rect.fromLTRB(0.1260, 0.0942, 0.8770, 0.9101),
+  'pdf_612.webp': Rect.fromLTRB(0.1240, 0.0871, 0.8770, 0.9044),
+  'pdf_613.webp': Rect.fromLTRB(0.1240, 0.0885, 0.8770, 0.9036),
+  'pdf_614.webp': Rect.fromLTRB(0.1280, 0.0936, 0.8800, 0.9107),
+  'pdf_615.webp': Rect.fromLTRB(0.1080, 0.0225, 0.8820, 0.9107),
+  'pdf_616.webp': Rect.fromLTRB(0.1220, 0.0844, 0.8920, 0.9163),
 };
 
 /// ترقيم صفحات الملاحق بالحروف الأبجدية (أ، ب، ج، د، هـ، و، ز)
@@ -31,7 +31,7 @@ const Map<String, String> kExtraPageLetters = {
 };
 
 Widget _buildCroppedExtraWithLetterBadge(Widget img, String fileName, {required bool isNight}) {
-  final Rect ob = kExtraOuterBoxes[fileName] ?? const Rect.fromLTRB(0.116, 0.080, 0.886, 0.924);
+  final Rect ob = kExtraOuterBoxes[fileName] ?? const Rect.fromLTRB(0.124, 0.088, 0.878, 0.908);
   final String letter = kExtraPageLetters[fileName] ?? '';
 
   final double l = ob.left.clamp(0.0, 0.45);
@@ -44,10 +44,9 @@ Widget _buildCroppedExtraWithLetterBadge(Widget img, String fileName, {required 
   final double ay = hf >= 0.999 ? 0.0 : ((2.0 * t) / (1.0 - hf)) - 1.0;
 
   final double cx = ((ob.left + ob.right) / 2.0) * 1000.0;
-  // وضع الشارة البيضاوية بأمان فوق الحد السفلي مباشرة حتى لا تُقص أبداً
-  final double cy = (ob.bottom - 0.024) * 1400.0;
-  const double badgeW = 114.0;
-  const double badgeH = 44.0;
+  final double cy = (ob.bottom - 0.0185) * 1400.0;
+  const double badgeW = 112.0;
+  const double badgeH = 42.0;
 
   final Widget fullStack = SizedBox(
     width: 1000,
@@ -338,16 +337,13 @@ class _ExtraPageTileState extends State<_ExtraPageTile> {
         final croppedExtra = _buildCroppedExtraWithLetterBadge(img, widget.fileName, isNight: widget.isNight);
         final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
         if (widget.fillScreen && !isLandscape) {
-          // عرض الصفحة كاملة بنسبة أبعادها الطبيعية دون قص أسفل الإطار أو شارة الحرف
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-            child: SizedBox.expand(
-              child: FittedBox(fit: BoxFit.contain, child: croppedExtra),
-            ),
+          // ملء المساحة الآمنة تماماً على حدود الإطار المزخرف (دون فراغ أبيض ودون قص خلف أزرار النظام)
+          return SizedBox.expand(
+            child: FittedBox(fit: BoxFit.fill, child: croppedExtra),
           );
         }
         return SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+          padding: const EdgeInsets.symmetric(vertical: 6),
           child: SizedBox(
             width: MediaQuery.of(context).size.width,
             child: FittedBox(fit: BoxFit.fitWidth, child: croppedExtra),
@@ -358,7 +354,7 @@ class _ExtraPageTileState extends State<_ExtraPageTile> {
   }
 }
 
-/// بطاقة ملحق مخطوط تُعرض مباشرة بعد سورة الناس داخل قارئ المصحف مع الترقيم بالحروف (أ، ب، ج، د، هـ، و، ز)
+/// بطاقة ملحق مخطوط تُعرض مباشرة بعد سورة الناس داخل قارئ المصحف بملء المساحة الآمنة على حدود الإطار مع الترقيم بالحروف (أ - ز)
 class HandwrittenExtraPageCard extends StatefulWidget {
   final String fileName;
   final String title;
@@ -469,7 +465,7 @@ class _HandwrittenExtraPageCardState extends State<HandwrittenExtraPageCard> {
             return SizedBox(
               width: screenW,
               height: widget.continuousHeight ?? screenW * 1.4,
-              child: FittedBox(fit: BoxFit.contain, child: cropped),
+              child: FittedBox(fit: BoxFit.fill, child: cropped),
             );
           }
           if (isLandscape) {
@@ -485,7 +481,7 @@ class _HandwrittenExtraPageCardState extends State<HandwrittenExtraPageCard> {
             top: false,
             bottom: true,
             child: SizedBox.expand(
-              child: FittedBox(fit: BoxFit.contain, child: cropped),
+              child: FittedBox(fit: BoxFit.fill, child: cropped),
             ),
           );
         },

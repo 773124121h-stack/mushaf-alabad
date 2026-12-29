@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Injects native Android Kotlin code & Widget XML resources for Mushaf Al-Abad V1.1.0:
+Injects native Android Kotlin code & Widget XML resources for Mushaf Al-Abad:
 - Sensor-based auto-rotate (MethodChannel com.alabad.mushaf/orientation)
-- Volume-key page turning (onKeyDown intercept)
+- Smart volume-key page turning (yields to system volume automatically when audio is playing)
 - Magnetic Qibla compass (SensorManager)
 - Optional on-demand GPS location (LocationManager)
 - Local daily Wird reminder notifications (AlarmManager + WirdAlarmReceiver)
-- Configurable Home Screen Widget (MushafWidgetProvider + XML layout/drawable/info)
+- Compact Transparent Adaptive Home Screen & Lock Screen Widget (MushafWidgetProvider + XML)
 """
 import glob
 import os
@@ -31,8 +31,6 @@ main_activity_kt = f"""{pkg_line}
 import android.Manifest
 import android.app.AlarmManager
 import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -60,6 +58,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
     private var nativeChannel: MethodChannel? = null
 
     private var volumeKeysEnabled: Boolean = false
+    private var audioPlaying: Boolean = false
     private var launchWirdPage: Int? = null
 
     private var sensorManager: SensorManager? = null
@@ -121,6 +120,10 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
                     volumeKeysEnabled = call.argument<Boolean>("enabled") ?: false
                     result.success(true)
                 }}
+                "setAudioPlaying" -> {{
+                    audioPlaying = call.argument<Boolean>("playing") ?: false
+                    result.success(true)
+                }}
                 "consumeLaunchWirdPage" -> {{
                     val p = launchWirdPage
                     launchWirdPage = null
@@ -165,6 +168,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
                     editor.putBoolean("show_date", call.argument<Boolean>("showDate") ?: true)
                     editor.putBoolean("show_prayers", call.argument<Boolean>("showPrayers") ?: true)
                     editor.putInt("interval_hours", call.argument<Int>("intervalHours") ?: 1)
+                    editor.putString("widget_theme", call.argument<String>("widgetTheme") ?: "auto")
                     editor.putString("hijri_date", call.argument<String>("hijriDate") ?: "")
                     editor.putString("gregorian_date", call.argument<String>("gregorianDate") ?: "")
                     editor.putString("next_prayer_name", call.argument<String>("nextPrayerName") ?: "")
@@ -193,7 +197,8 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
     }}
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {{
-        if (volumeKeysEnabled) {{
+        // أثناء تشغيل صوت القارئ تعود أزرار الصوت تلقائياً لرفع وخفض الصوت
+        if (volumeKeysEnabled && !audioPlaying) {{
             if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {{
                 nativeChannel?.invokeMethod("onVolumeKey", "down")
                 return true
@@ -397,7 +402,6 @@ class WirdAlarmReceiver : BroadcastReceiver() {{
             return
         }}
 
-        // Convert Calendar.DAY_OF_WEEK (Sun=1..Sat=7) to ISO (Mon=1..Sun=7)
         val calDow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
         val isoDow = if (calDow == Calendar.SUNDAY) 7 else (calDow - 1)
         if (weekdays.isNotEmpty() && !weekdays.contains(isoDow)) return
@@ -438,7 +442,7 @@ class WirdAlarmReceiver : BroadcastReceiver() {{
 }}
 """
 
-# 3. Write MushafWidgetProvider.kt
+# 3. Write MushafWidgetProvider.kt (Transparent Adaptive + Compact + Lock Screen support)
 widget_provider_kt = f"""{pkg_line}
 
 import android.app.PendingIntent
@@ -447,6 +451,8 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONArray
@@ -492,9 +498,10 @@ class MushafWidgetProvider : AppWidgetProvider() {{
             val showDate = prefs.getBoolean("show_date", true)
             val showPrayers = prefs.getBoolean("show_prayers", true)
             val intervalHours = prefs.getInt("interval_hours", 1).coerceAtLeast(1)
+            val theme = prefs.getString("widget_theme", "auto") ?: "auto"
 
             val hijri = prefs.getString("hijri_date", "مصحف العابد") ?: "مصحف العابد"
-            val greg = prefs.getString("gregorian_date", "افتح التطبيق لتحديث التاريخ") ?: ""
+            val greg = prefs.getString("gregorian_date", "") ?: ""
             val nextName = prefs.getString("next_prayer_name", "") ?: ""
             val nextTime = prefs.getString("next_prayer_time", "") ?: ""
 
@@ -526,7 +533,28 @@ class MushafWidgetProvider : AppWidgetProvider() {{
                 }} catch (_: Exception) {{}}
             }}
 
+            val isSysNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            val useEmerald = theme == "emerald"
+            val useDarkText = theme == "transparent_dark" || (theme == "auto" && !isSysNight)
+
             val views = RemoteViews(context.packageName, R.layout.mushaf_widget_layout)
+            views.setInt(
+                R.id.widget_root,
+                "setBackgroundResource",
+                if (useEmerald) R.drawable.widget_bg else R.drawable.widget_bg_transparent
+            )
+
+            val primaryColor = if (useEmerald) Color.WHITE else if (useDarkText) Color.parseColor("#111714") else Color.WHITE
+            val secondaryColor = if (useEmerald) Color.parseColor("#CCFFFFFF") else if (useDarkText) Color.parseColor("#B8111714") else Color.parseColor("#D8FFFFFF")
+            val accentColor = if (useEmerald) Color.parseColor("#E5C158") else if (useDarkText) Color.parseColor("#0B3B2E") else Color.parseColor("#E5C158")
+
+            views.setTextColor(R.id.widget_hijri, accentColor)
+            views.setTextColor(R.id.widget_greg, secondaryColor)
+            views.setTextColor(R.id.widget_btn_refresh, accentColor)
+            views.setTextColor(R.id.widget_ayah_text, primaryColor)
+            views.setTextColor(R.id.widget_ayah_ref, accentColor)
+            views.setTextColor(R.id.widget_prayer_text, accentColor)
+
             views.setViewVisibility(R.id.widget_date_row, if (showDate) View.VISIBLE else View.GONE)
             views.setTextViewText(R.id.widget_hijri, hijri)
             views.setTextViewText(R.id.widget_greg, greg)
@@ -576,7 +604,7 @@ with open(os.path.join(kt_dir, "WirdAlarmReceiver.kt"), "w", encoding="utf-8") a
 with open(os.path.join(kt_dir, "MushafWidgetProvider.kt"), "w", encoding="utf-8") as f:
     f.write(widget_provider_kt)
 
-# 4. Write Widget XML resources
+# 4. Write Widget XML resources (Compact + Transparent + Lock Screen category)
 res_dir = "android/app/src/main/res"
 os.makedirs(os.path.join(res_dir, "drawable"), exist_ok=True)
 os.makedirs(os.path.join(res_dir, "layout"), exist_ok=True)
@@ -587,12 +615,19 @@ widget_bg_xml = """<?xml version="1.0" encoding="utf-8"?>
     android:shape="rectangle">
     <gradient
         android:angle="135"
-        android:startColor="#0B3B2E"
-        android:endColor="#06241B" />
+        android:startColor="#E60B3B2E"
+        android:endColor="#E606241B" />
     <corners android:radius="18dp" />
     <stroke
-        android:width="1.5dp"
+        android:width="1.2dp"
         android:color="#D4AF37" />
+</shape>
+"""
+
+widget_bg_transparent_xml = """<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#00000000" />
 </shape>
 """
 
@@ -601,10 +636,13 @@ widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
+    android:background="@drawable/widget_bg_transparent"
     android:layoutDirection="rtl"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:paddingLeft="10dp"
+    android:paddingTop="6dp"
+    android:paddingRight="10dp"
+    android:paddingBottom="6dp">
 
     <LinearLayout
         android:id="@+id/widget_date_row"
@@ -620,6 +658,10 @@ widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
+            android:shadowColor="#66000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="2"
             android:text="مصحف العابد"
             android:textColor="#E5C158"
             android:textSize="13sp"
@@ -633,7 +675,7 @@ widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
             android:paddingEnd="6dp"
             android:text=""
             android:textColor="#CCFFFFFF"
-            android:textSize="10.5sp" />
+            android:textSize="10sp" />
 
         <TextView
             android:id="@+id/widget_btn_refresh"
@@ -643,7 +685,7 @@ widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
             android:paddingEnd="4dp"
             android:text="↻"
             android:textColor="#E5C158"
-            android:textSize="16sp"
+            android:textSize="15sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -654,8 +696,8 @@ widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
         android:layout_weight="1"
         android:gravity="center"
         android:orientation="vertical"
-        android:paddingTop="6dp"
-        android:paddingBottom="4dp">
+        android:paddingTop="3dp"
+        android:paddingBottom="2dp">
 
         <TextView
             android:id="@+id/widget_ayah_text"
@@ -663,10 +705,14 @@ widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:gravity="center"
-            android:maxLines="3"
+            android:maxLines="2"
+            android:shadowColor="#55000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="2"
             android:text="﴿أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ﴾"
             android:textColor="#FFFFFF"
-            android:textSize="14sp"
+            android:textSize="13.5sp"
             android:textStyle="bold" />
 
         <TextView
@@ -674,10 +720,9 @@ widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center"
-            android:paddingTop="2dp"
             android:text="— الرعد: 28"
             android:textColor="#E5C158"
-            android:textSize="11sp" />
+            android:textSize="10.5sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -685,7 +730,7 @@ widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center"
-        android:paddingTop="4dp">
+        android:paddingTop="2dp">
 
         <TextView
             android:id="@+id/widget_prayer_text"
@@ -695,7 +740,7 @@ widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
             android:maxLines="1"
             android:text=""
             android:textColor="#E5C158"
-            android:textSize="11.5sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>
@@ -703,18 +748,20 @@ widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
 
 widget_info_xml = """<?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:minWidth="250dp"
-    android:minHeight="110dp"
+    android:minWidth="220dp"
+    android:minHeight="72dp"
     android:targetCellWidth="4"
-    android:targetCellHeight="2"
+    android:targetCellHeight="1"
     android:updatePeriodMillis="3600000"
     android:initialLayout="@layout/mushaf_widget_layout"
     android:resizeMode="horizontal|vertical"
-    android:widgetCategory="home_screen" />
+    android:widgetCategory="home_screen|keyguard" />
 """
 
 with open(os.path.join(res_dir, "drawable", "widget_bg.xml"), "w", encoding="utf-8") as f:
     f.write(widget_bg_xml)
+with open(os.path.join(res_dir, "drawable", "widget_bg_transparent.xml"), "w", encoding="utf-8") as f:
+    f.write(widget_bg_transparent_xml)
 with open(os.path.join(res_dir, "layout", "mushaf_widget_layout.xml"), "w", encoding="utf-8") as f:
     f.write(widget_layout_xml)
 with open(os.path.join(res_dir, "xml", "mushaf_widget_info.xml"), "w", encoding="utf-8") as f:
@@ -764,4 +811,4 @@ if os.path.exists(manifest_path):
     with open(manifest_path, "w", encoding="utf-8") as f:
         f.write(mtxt)
 
-print(f"Patched {kt_path} + WirdAlarmReceiver + MushafWidgetProvider + Widget XML + AndroidManifest.")
+print(f"Patched {kt_path} + WirdAlarmReceiver + Compact Transparent Adaptive MushafWidgetProvider + AndroidManifest.")

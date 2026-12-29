@@ -9,7 +9,7 @@ import '../services/prayer_times_service.dart';
 import '../services/storage_service.dart';
 
 /// شاشة «الزاد اليومي» الشاملة (100% دون إنترنت):
-/// الأذكار وحصن المسلم | المسبحة الإلكترونية | مواقيت الصلاة والقبلة | التقويم الهجري | ودجت الشاشة الرئيسية
+/// الأذكار وحصن المسلم (كاملة/مختصرة) | المسبحة الإلكترونية | مواقيت الصلاة والقبلة | التقويم الهجري الأساسي | ودجت الشاشة الرئيسية وشاشة القفل
 class DailyProvisionScreen extends StatefulWidget {
   final String readingTheme;
   final int initialTab; // 0: الأذكار، 1: المسبحة، 2: الصلاة والقبلة، 3: التقويم، 4: الودجت
@@ -29,8 +29,9 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
   late TabController _tabCtrl;
   final StorageService _storage = StorageService();
 
-  // الأذكار
+  // الأذكار (كاملة / مختصرة)
   int _selectedDhikrCat = 0;
+  bool _shortAdhkarMode = false;
   final Map<String, int> _dhikrProgress = {};
 
   // المسبحة
@@ -52,19 +53,24 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
   bool _compassActive = false;
   Timer? _clockTimer;
 
-  // التقويم الهجري
+  // التقويم الهجري الأساسي
   int _hijriOffset = 0;
-  DateTime _calendarMonth = DateTime(DateTime.now().year, DateTime.now().month, 1);
+  late int _viewHijriYear;
+  late int _viewHijriMonth;
 
-  // ودجت الشاشة الرئيسية
+  // ودجت الشاشة الرئيسية وشاشة القفل
   bool _wShowAyah = true;
   bool _wShowDate = true;
   bool _wShowPrayers = true;
   int _wIntervalHours = 1;
+  String _wTheme = 'auto'; // auto, transparent_dark, transparent_light, emerald
 
   @override
   void initState() {
     super.initState();
+    final initH = HijriCalendarService.fromGregorian(DateTime.now(), dayOffset: 0);
+    _viewHijriYear = initH.year;
+    _viewHijriMonth = initH.month;
     _tabCtrl = TabController(length: 5, vsync: this, initialIndex: widget.initialTab.clamp(0, 4));
     _tabCtrl.addListener(_onTabChanged);
     _loadPrefs();
@@ -117,6 +123,9 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     final wD = await _storage.getWidgetShowDate();
     final wP = await _storage.getWidgetShowPrayers();
     final wI = await _storage.getWidgetIntervalHours();
+    final wT = await _storage.getWidgetTheme();
+
+    final todayH = HijriCalendarService.fromGregorian(DateTime.now(), dayOffset: hOff);
 
     if (!mounted) return;
     setState(() {
@@ -130,10 +139,13 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
       _gpsLat = lat;
       _gpsLng = lng;
       _hijriOffset = hOff;
+      _viewHijriYear = todayH.year;
+      _viewHijriMonth = todayH.month;
       _wShowAyah = wA;
       _wShowDate = wD;
       _wShowPrayers = wP;
       _wIntervalHours = wI;
+      _wTheme = wT;
     });
     if (_tabCtrl.index == 2) _startCompass();
     _syncWidgetSilently();
@@ -167,6 +179,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
       showDate: _wShowDate,
       showPrayers: _wShowPrayers,
       intervalHours: _wIntervalHours,
+      widgetTheme: _wTheme,
       hijriDate: hijri.formatted,
       gregorianDate: HijriCalendarService.formatGregorian(now),
       nextPrayerName: next.$1,
@@ -211,7 +224,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
             labelColor: const Color(0xFFE5C158),
             unselectedLabelColor: Colors.white70,
             tabs: const [
-              Tab(icon: Icon(Icons.menu_book_outlined, size: 18), text: 'الأذكار'),
+              Tab(icon: Icon(Icons.menu_book_outlined, size: 18), text: 'حصن المسلم'),
               Tab(icon: Icon(Icons.touch_app_outlined, size: 18), text: 'المسبحة'),
               Tab(icon: Icon(Icons.explore_outlined, size: 18), text: 'الصلاة والقبلة'),
               Tab(icon: Icon(Icons.calendar_month_outlined, size: 18), text: 'التقويم الهجري'),
@@ -219,27 +232,37 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
             ],
           ),
         ),
-        body: TabBarView(
-          controller: _tabCtrl,
-          children: [
-            _buildAdhkarTab(),
-            _buildTasbihTab(),
-            _buildPrayerQiblaTab(),
-            _buildHijriCalendarTab(),
-            _buildWidgetSettingsTab(),
-          ],
+        body: SafeArea(
+          top: false,
+          bottom: true,
+          child: TabBarView(
+            controller: _tabCtrl,
+            children: [
+              _buildAdhkarTab(),
+              _buildTasbihTab(),
+              _buildPrayerQiblaTab(),
+              _buildHijriCalendarTab(),
+              _buildWidgetSettingsTab(),
+            ],
+          ),
         ),
       ),
     );
   }
 
   // ═══════════════════════════════════════════════════════
-  // 1. الأذكار وحصن المسلم
+  // 1. موسوعة حصن المسلم الكاملة (مع تبديل كاملة / مختصرة للصباح والمساء)
   // ═══════════════════════════════════════════════════════
   Widget _buildAdhkarTab() {
     final cat = kDhikrCategories[_selectedDhikrCat];
-    int completedItems = 0;
+    final List<int> visibleIndices = [];
     for (int i = 0; i < cat.items.length; i++) {
+      if (!cat.supportsShortToggle || !_shortAdhkarMode || cat.items[i].isShort) {
+        visibleIndices.add(i);
+      }
+    }
+    int completedItems = 0;
+    for (final i in visibleIndices) {
       final key = '${cat.id}_$i';
       if ((_dhikrProgress[key] ?? 0) >= cat.items[i].count) completedItems++;
     }
@@ -273,14 +296,42 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
             },
           ),
         ),
+        if (cat.supportsShortToggle)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+            child: Row(
+              children: [
+                Text('النسخة:', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: _txt)),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text('كاملة (${cat.items.length})', style: const TextStyle(fontSize: 12)),
+                  selected: !_shortAdhkarMode,
+                  selectedColor: const Color(0xFFE5C158),
+                  onSelected: (_) => setState(() => _shortAdhkarMode = false),
+                ),
+                const SizedBox(width: 6),
+                ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(
+                    'مختصرة (${cat.items.where((e) => e.isShort).length})',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  selected: _shortAdhkarMode,
+                  selectedColor: const Color(0xFFE5C158),
+                  onSelected: (_) => setState(() => _shortAdhkarMode = true),
+                ),
+              ],
+            ),
+          ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
           child: Row(
             children: [
               Expanded(
                 child: Text(
-                  '${cat.subtitle}  •  أُنجز $completedItems / ${cat.items.length}',
-                  style: TextStyle(fontSize: 12.5, color: _subTxt, fontWeight: FontWeight.w600),
+                  '${cat.subtitle}  •  أُنجز $completedItems / ${visibleIndices.length}',
+                  style: TextStyle(fontSize: 12, color: _subTxt, fontWeight: FontWeight.w600),
                 ),
               ),
               TextButton.icon(
@@ -299,11 +350,12 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
         ),
         Expanded(
           child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
-            itemCount: cat.items.length,
-            itemBuilder: (_, i) {
-              final item = cat.items[i];
-              final key = '${cat.id}_$i';
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 36),
+            itemCount: visibleIndices.length,
+            itemBuilder: (_, idx) {
+              final origIdx = visibleIndices[idx];
+              final item = cat.items[origIdx];
+              final key = '${cat.id}_$origIdx';
               final cur = _dhikrProgress[key] ?? 0;
               final done = cur >= item.count;
 
@@ -379,10 +431,9 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     final double progress = _tasbihTarget > 0 ? (_tasbihCurrent / _tasbihTarget).clamp(0.0, 1.0) : 0.0;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
       child: Column(
         children: [
-          // اختيار الذكر
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             decoration: BoxDecoration(
@@ -412,7 +463,6 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
             ),
           ),
           const SizedBox(height: 12),
-          // اختيار الهدف
           Wrap(
             spacing: 8,
             children: [
@@ -429,7 +479,6 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
             ],
           ),
           const SizedBox(height: 22),
-          // زر التسبيح الدائري الكبير
           GestureDetector(
             onTap: () {
               HapticFeedback.lightImpact();
@@ -497,27 +546,17 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
             ),
           ),
           const SizedBox(height: 18),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              OutlinedButton.icon(
-                icon: const Icon(Icons.refresh, size: 18),
-                label: const Text('تصفير الدورة'),
-                onPressed: () => setState(() => _tasbihCurrent = 0),
-              ),
-            ],
+          OutlinedButton.icon(
+            icon: const Icon(Icons.refresh, size: 18),
+            label: const Text('تصفير الدورة'),
+            onPressed: () => setState(() => _tasbihCurrent = 0),
           ),
           const SizedBox(height: 18),
-          // إحصائيات التسبيح
           Row(
             children: [
-              Expanded(
-                child: _statBox('تسبيحات اليوم', '$_tasbihDaily'),
-              ),
+              Expanded(child: _statBox('تسبيحات اليوم', '$_tasbihDaily')),
               const SizedBox(width: 10),
-              Expanded(
-                child: _statBox('الإجمالي المحفوظ', '$_tasbihTotal'),
-              ),
+              Expanded(child: _statBox('الإجمالي المحفوظ', '$_tasbihTotal')),
             ],
           ),
         ],
@@ -562,10 +601,9 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     final bool aligned = relAngle != null && (relAngle < 8 || relAngle > 352);
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 40),
       child: Column(
         children: [
-          // بطاقة الصلاة القادمة
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(16),
@@ -591,7 +629,6 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
             ),
           ),
           const SizedBox(height: 12),
-          // اختيار المدينة أو GPS اختياري
           Card(
             color: _card,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -693,7 +730,6 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
             ),
           ),
           const SizedBox(height: 10),
-          // جدول الصلوات الخمس
           Card(
             color: _card,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -727,7 +763,6 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
             ),
           ),
           const SizedBox(height: 12),
-          // بوصلة القبلة
           Card(
             color: _card,
             shape: RoundedRectangleBorder(
@@ -806,17 +841,47 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
   }
 
   // ═══════════════════════════════════════════════════════
-  // 4. التقويم الهجري والميلادي
+  // 4. التقويم الهجري الأساسي (الشهر الهجري أولاً من 1 إلى 29/30 والميلادي تحته)
   // ═══════════════════════════════════════════════════════
+  void _shiftHijriMonth(int delta) {
+    int m = _viewHijriMonth + delta;
+    int y = _viewHijriYear;
+    while (m > 12) {
+      m -= 12;
+      y++;
+    }
+    while (m < 1) {
+      m += 12;
+      y--;
+    }
+    setState(() {
+      _viewHijriMonth = m;
+      _viewHijriYear = y;
+    });
+  }
+
   Widget _buildHijriCalendarTab() {
     final now = DateTime.now();
     final todayHijri = HijriCalendarService.fromGregorian(now, dayOffset: _hijriOffset);
-    final firstDay = DateTime(_calendarMonth.year, _calendarMonth.month, 1);
-    final daysInMonth = DateTime(_calendarMonth.year, _calendarMonth.month + 1, 0).day;
-    final leadingBlanks = firstDay.weekday % 7; // الأحد=0 .. السبت=6
+    final monthDays = HijriCalendarService.getHijriMonthDays(
+      _viewHijriYear,
+      _viewHijriMonth,
+      dayOffset: _hijriOffset,
+    );
+    final leadingBlanks = monthDays.isNotEmpty ? (monthDays.first.gregorian.weekday % 7) : 0;
+    String gregSpan = '';
+    if (monthDays.isNotEmpty) {
+      final firstG = monthDays.first.gregorian;
+      final lastG = monthDays.last.gregorian;
+      final m1 = HijriCalendarService.gregorianMonths[firstG.month - 1];
+      final m2 = HijriCalendarService.gregorianMonths[lastG.month - 1];
+      gregSpan = firstG.month == lastG.month
+          ? '$m1 ${firstG.year} م'
+          : '$m1 – $m2 ${lastG.year} م';
+    }
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 40),
       child: Column(
         children: [
           Container(
@@ -849,7 +914,6 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
             ),
           ),
           const SizedBox(height: 10),
-          // ضبط إزاحة الهلال ±2
           Card(
             color: _card,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -889,7 +953,6 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
             ),
           ),
           const SizedBox(height: 10),
-          // تنقل الأشهر + شبكة التقويم
           Card(
             color: _card,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -902,19 +965,25 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                     children: [
                       IconButton(
                         icon: const Icon(Icons.chevron_right),
-                        onPressed: () => setState(() => _calendarMonth = DateTime(_calendarMonth.year, _calendarMonth.month - 1, 1)),
+                        onPressed: () => _shiftHijriMonth(-1),
                       ),
-                      Text(
-                        '${HijriCalendarService.gregorianMonths[_calendarMonth.month - 1]} ${_calendarMonth.year}',
-                        style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 15),
+                      Column(
+                        children: [
+                          Text(
+                            '${HijriCalendarService.hijriMonths[_viewHijriMonth - 1]} $_viewHijriYear هـ',
+                            style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
+                          if (gregSpan.isNotEmpty)
+                            Text(gregSpan, style: TextStyle(color: _subTxt, fontSize: 11.5)),
+                        ],
                       ),
                       IconButton(
                         icon: const Icon(Icons.chevron_left),
-                        onPressed: () => setState(() => _calendarMonth = DateTime(_calendarMonth.year, _calendarMonth.month + 1, 1)),
+                        onPressed: () => _shiftHijriMonth(1),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
                   Row(
                     children: [
                       for (final d in ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'])
@@ -929,17 +998,17 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                   GridView.builder(
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
-                    itemCount: leadingBlanks + daysInMonth,
+                    itemCount: leadingBlanks + monthDays.length,
                     gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 7,
-                      childAspectRatio: 0.92,
+                      childAspectRatio: 0.90,
                     ),
                     itemBuilder: (_, idx) {
                       if (idx < leadingBlanks) return const SizedBox.shrink();
-                      final dayNum = idx - leadingBlanks + 1;
-                      final dt = DateTime(_calendarMonth.year, _calendarMonth.month, dayNum);
-                      final h = HijriCalendarService.fromGregorian(dt, dayOffset: _hijriOffset);
-                      final isToday = dt.year == now.year && dt.month == now.month && dt.day == now.day;
+                      final entry = monthDays[idx - leadingBlanks];
+                      final h = entry.hijri;
+                      final g = entry.gregorian;
+                      final isToday = g.year == now.year && g.month == now.month && g.day == now.day;
 
                       return Container(
                         margin: const EdgeInsets.all(2),
@@ -958,15 +1027,15 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                             Text(
                               '${h.day}',
                               style: TextStyle(
-                                fontSize: 13,
+                                fontSize: 14,
                                 fontWeight: FontWeight.bold,
                                 color: isToday ? const Color(0xFFE5C158) : _txt,
                               ),
                             ),
                             Text(
-                              '$dayNum',
+                              '${g.day}/${g.month}',
                               style: TextStyle(
-                                fontSize: 9.5,
+                                fontSize: 9,
                                 color: isToday ? Colors.white70 : _subTxt,
                               ),
                             ),
@@ -989,7 +1058,6 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
             ),
           ),
           const SizedBox(height: 10),
-          // المناسبات الإسلامية
           Card(
             color: _card,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -1019,7 +1087,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
   }
 
   // ═══════════════════════════════════════════════════════
-  // 5. إعدادات ودجت الشاشة الرئيسية (اختياري بالكامل)
+  // 5. إعدادات ودجت الشاشة الرئيسية وشاشة القفل (شفاف ومضغوط ومتكيف)
   // ═══════════════════════════════════════════════════════
   Widget _buildWidgetSettingsTab() {
     final now = DateTime.now();
@@ -1029,23 +1097,33 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     final next = times.nextPrayer(now);
     final sampleAyah = kWidgetAyahs[now.hour % kWidgetAyahs.length];
 
+    final bool previewDarkText = _wTheme == 'transparent_dark' || (_wTheme == 'auto' && !_isDark);
+    final bool previewEmerald = _wTheme == 'emerald';
+    final Color prevPrimary = previewEmerald ? Colors.white : (previewDarkText ? const Color(0xFF141A17) : Colors.white);
+    final Color prevAccent = previewEmerald
+        ? const Color(0xFFE5C158)
+        : (previewDarkText ? const Color(0xFF0B3B2E) : const Color(0xFFE5C158));
+
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 40),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // معاينة حيّة للودجت
+          // معاينة حيّة للودجت (تُظهر الشفافية على خلفية فاتحة أو داكنة)
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                begin: Alignment.topRight,
-                end: Alignment.bottomLeft,
-                colors: [Color(0xFF0B3B2E), Color(0xFF07281F)],
-              ),
+              gradient: previewEmerald
+                  ? const LinearGradient(colors: [Color(0xFF0B3B2E), Color(0xFF07281F)])
+                  : previewDarkText
+                      ? const LinearGradient(colors: [Color(0xFFEBE7DD), Color(0xFFDFD8C8)])
+                      : const LinearGradient(colors: [Color(0xFF1E2B26), Color(0xFF121B18)]),
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: const Color(0xFFD4AF37), width: 1.5),
+              border: Border.all(
+                color: previewEmerald ? const Color(0xFFD4AF37) : prevAccent.withOpacity(0.35),
+                width: 1.2,
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1054,43 +1132,73 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(hijri.formatted, style: const TextStyle(color: Color(0xFFE5C158), fontWeight: FontWeight.bold, fontSize: 14)),
-                      Text(HijriCalendarService.formatGregorian(now), style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
+                      Text(hijri.formatted, style: TextStyle(color: prevAccent, fontWeight: FontWeight.bold, fontSize: 13.5)),
+                      Text(HijriCalendarService.formatGregorian(now), style: TextStyle(color: prevPrimary.withOpacity(0.75), fontSize: 11)),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 6),
                 ],
                 if (_wShowAyah) ...[
                   Text(
                     sampleAyah.text,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.6, fontWeight: FontWeight.w600),
+                    style: TextStyle(color: prevPrimary, fontSize: 14.5, height: 1.55, fontWeight: FontWeight.w700),
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 2),
                   Text(
                     '— ${sampleAyah.ref}',
                     textAlign: TextAlign.center,
-                    style: const TextStyle(color: Color(0xFFE5C158), fontSize: 11.5),
+                    style: TextStyle(color: prevAccent, fontSize: 11, fontWeight: FontWeight.w600),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 6),
                 ],
                 if (_wShowPrayers)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: const Color(0x22E5C158),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      'الصلاة القادمة: ${next.$1} (${PrayerTimesService.formatTime12(next.$2)})',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Color(0xFFE5C158), fontSize: 12.5, fontWeight: FontWeight.bold),
-                    ),
+                  Text(
+                    'الصلاة القادمة: ${next.$1} (${PrayerTimesService.formatTime12(next.$2)})',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: prevAccent, fontSize: 12, fontWeight: FontWeight.bold),
                   ),
               ],
             ),
           ),
           const SizedBox(height: 12),
+          Card(
+            color: _card,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('مظهر الودجت ولون الخط (مواءمة الخلفية):', style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 13.5)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final opt in [
+                        ('auto', 'شفاف تلقائي حسب النظام'),
+                        ('transparent_dark', 'شفاف (خط أسود للخلفية البيضاء)'),
+                        ('transparent_light', 'شفاف (خط أبيض للخلفية الداكنة)'),
+                        ('emerald', 'زمردي بإطار ذهبي'),
+                      ])
+                        ChoiceChip(
+                          label: Text(opt.$2, style: const TextStyle(fontSize: 11.5)),
+                          selected: _wTheme == opt.$1,
+                          selectedColor: const Color(0xFFE5C158),
+                          onSelected: (_) {
+                            setState(() => _wTheme = opt.$1);
+                            _storage.saveWidgetTheme(opt.$1);
+                            _syncWidgetSilently();
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
           Card(
             color: _card,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -1118,7 +1226,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                 ),
                 SwitchListTile(
                   activeColor: const Color(0xFF0B3B2E),
-                  title: Text('إظهار مواقيت الصلاة والصلاة القادمة', style: TextStyle(color: _txt, fontWeight: FontWeight.w600)),
+                  title: Text('إظهار الصلاة القادمة', style: TextStyle(color: _txt, fontWeight: FontWeight.w600)),
                   value: _wShowPrayers,
                   onChanged: (v) {
                     setState(() => _wShowPrayers = v);
@@ -1171,7 +1279,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                 await _syncWidgetSilently(forceNextAyah: true);
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('تم تحديث ودجت الشاشة الرئيسية بنجاح ✓')),
+                    const SnackBar(content: Text('تم تحديث ودجت الشاشة بنجاح ✓')),
                   );
                 }
               },
@@ -1187,7 +1295,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
               border: Border.all(color: const Color(0x66D4AF37)),
             ),
             child: Text(
-              'لإضافة الودجت إلى الشاشة الرئيسية لهاتفك: اضغط مطوّلاً على مساحة فارغة في شاشة الهاتف ← اختر «الأدوات المصغّرة (Widgets)» ← ابحث عن «مصحف العابد» واسحبه للشاشة.',
+              'لإضافة الودجت إلى الشاشة الرئيسية (أو شاشة القفل في الأجهزة الداعمة): اضغط مطوّلاً على مساحة فارغة ← اختر «الأدوات المصغّرة (Widgets)» ← ابحث عن «مصحف العابد» واسحبه للشاشة.',
               style: TextStyle(color: _txt, fontSize: 12.5, height: 1.6),
             ),
           ),

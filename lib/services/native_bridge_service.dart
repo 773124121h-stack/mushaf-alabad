@@ -55,6 +55,14 @@ class NativeBridgeService {
     } catch (_) {}
   }
 
+  /// إعلام أندرويد بحالة تشغيل التلاوة: عند true تعود أزرار الصوت لرفع/خفض الصوت تلقائياً
+  Future<void> setAudioPlaying(bool playing) async {
+    if (kIsWeb) return;
+    try {
+      await _nativeChannel.invokeMethod('setAudioPlaying', {'playing': playing});
+    } catch (_) {}
+  }
+
   Future<bool> startCompass() async {
     if (kIsWeb) return false;
     try {
@@ -102,7 +110,7 @@ class NativeBridgeService {
     required bool enabled,
     required int hour,
     required int minute,
-    required List<int> weekdays, // 1=Mon .. 7=Sun
+    required List<int> weekdays,
     required int targetPage,
     required String title,
     required String body,
@@ -124,12 +132,13 @@ class NativeBridgeService {
     }
   }
 
-  /// تحديث إعدادات وبيانات ودجت الشاشة الرئيسية فوراً
+  /// تحديث إعدادات وبيانات ودجت الشاشة الرئيسية وشاشة القفل فوراً
   Future<bool> updateWidgetData({
     required bool showAyah,
     required bool showDate,
     required bool showPrayers,
-    required int intervalHours, // 1, 3, 24
+    required int intervalHours,
+    required String widgetTheme, // auto, transparent_dark, transparent_light, emerald
     required String hijriDate,
     required String gregorianDate,
     required String nextPrayerName,
@@ -147,6 +156,7 @@ class NativeBridgeService {
         'showDate': showDate,
         'showPrayers': showPrayers,
         'intervalHours': intervalHours,
+        'widgetTheme': widgetTheme,
         'hijriDate': hijriDate,
         'gregorianDate': gregorianDate,
         'nextPrayerName': nextPrayerName,

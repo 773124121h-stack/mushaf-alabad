@@ -77,6 +77,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   bool _playingBasmalahFirst = false;
   int _currentRepeatDone = 0;
   StreamSubscription? _completeSub;
+  StreamSubscription? _playerStateSub;
 
   static const List<({String file, String title})> _kMushafAppendices = [
     (file: 'pdf_610.webp', title: 'دعاء ختم القرآن الكريم (١/٢)'),
@@ -116,6 +117,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   final Map<int, Map<String, int>> _mutashabihatPageCache = {};
   final Set<int> _mutashabihatComputing = {};
   DateTime? _lastBackPressed;
+  bool _exitingApp = false;
   List<AyahNote> _ayahNotes = [];
   int _lastAyahSurah = 0;
   int _lastAyahNum = 0;
@@ -131,6 +133,9 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     if (!kIsWeb) WakelockPlus.enable();
     _initAll();
     _completeSub = _audio.player.onPlayerComplete.listen((_) => _handleAyahFinished());
+    _playerStateSub = _audio.player.onPlayerStateChanged.listen((st) {
+      NativeBridgeService.instance.setAudioPlaying(st.name == 'playing');
+    });
     _volumeKeySub = NativeBridgeService.instance.volumeKeyStream.listen((dir) {
       if (!mounted || !_volumeKeysPageTurn) return;
       if (dir == 'down' && _currentPage < 604) {
@@ -397,6 +402,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     WidgetsBinding.instance.removeObserver(this);
     _sleepTimer?.cancel();
     _completeSub?.cancel();
+    _playerStateSub?.cancel();
     _volumeKeySub?.cancel();
     _openPageSub?.cancel();
     _audio.dispose();
@@ -5969,6 +5975,118 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   }
 
 
+  Future<void> _showExitFarewellAndPop() async {
+    if (_exitingApp) {
+      SystemNavigator.pop();
+      return;
+    }
+    _exitingApp = true;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    bool popped = false;
+    void exitNow() {
+      if (popped) return;
+      popped = true;
+      SystemNavigator.pop();
+    }
+
+    if (!mounted) {
+      exitNow();
+      return;
+    }
+
+    Future.delayed(const Duration(milliseconds: 1900), exitNow);
+
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'إغلاق التطبيق',
+      barrierColor: const Color(0xF507261E),
+      transitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (ctx, _, __) {
+        return Directionality(
+          textDirection: TextDirection.rtl,
+          child: PopScope(
+            canPop: false,
+            onPopInvokedWithResult: (_, __) => exitNow(),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: exitNow,
+              child: Material(
+                color: Colors.transparent,
+                child: SafeArea(
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 420, maxWidth: 320),
+                              child: Container(
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFAF6EB),
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(color: const Color(0xFFD4AF37), width: 2.2),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Color(0x66000000),
+                                      blurRadius: 24,
+                                      offset: Offset(0, 10),
+                                    ),
+                                  ],
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: Image.asset(
+                                    'assets/extras/pdf_005.webp',
+                                    fit: BoxFit.contain,
+                                    errorBuilder: (_, __, ___) => Image.asset(
+                                      'assets/icon.png',
+                                      fit: BoxFit.contain,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 22),
+                          const Text(
+                            'صَدَقَ اللَّهُ الْعَظِيمُ',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Color(0xFFE8C864),
+                              fontSize: 28,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'لا تنسونا من خالص دعائكم',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Color(0xFFF6F1E3),
+                              fontSize: 17,
+                              fontWeight: FontWeight.w500,
+                              height: 1.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    exitNow();
+  }
+
   @override
   Widget build(BuildContext context) {
     final surah = surahForPage(_currentPage);
@@ -6001,7 +6119,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
           return;
         }
         _persistAllState();
-        SystemNavigator.pop();
+        _showExitFarewellAndPop();
       },
       child: Directionality(
       textDirection: TextDirection.rtl,
