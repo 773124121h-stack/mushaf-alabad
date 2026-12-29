@@ -12,6 +12,12 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -203,3 +209,82 @@ jobs:
               --notes "الإصدار V${VERSION} من تطبيق مصحف العابد المخطوط — متاح للتحميل المباشر عبر موقع إتقان للتقنية." \
               --latest
           fi
+
+  build_web:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Fetch Quran/Tafsir & generate pixel-accurate Ayah coordinates
+        run: |
+          pip install -q pillow numpy
+          python3 scripts/fetch_quran_data.py
+          python3 scripts/generate_ayah_coords.py
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate Web scaffolding & Arabic metadata
+        run: |
+          if [ ! -d "web" ]; then
+            flutter create --platforms=web --org com.alabad --project-name mushaf_alabad /tmp/scaffold_web
+            cp -r /tmp/scaffold_web/web ./web
+          fi
+          mkdir -p web/icons
+          cp assets/icon.png web/favicon.png
+          cp assets/icon.png web/icons/Icon-192.png
+          cp assets/icon.png web/icons/Icon-512.png
+          cp assets/icon.png web/icons/Icon-maskable-192.png
+          cp assets/icon.png web/icons/Icon-maskable-512.png
+          python3 - << 'PY'
+          import json, os, re
+          idx = "web/index.html"
+          if os.path.exists(idx):
+              with open(idx, "r", encoding="utf-8") as f:
+                  html = f.read()
+              html = re.sub(r"<title>.*?</title>", "<title>مصحف العابد — إتقان للتقنية</title>", html, flags=re.S)
+              html = html.replace('content="mushaf_alabad"', 'content="مصحف العابد"')
+              with open(idx, "w", encoding="utf-8") as f:
+                  f.write(html)
+          man = "web/manifest.json"
+          if os.path.exists(man):
+              with open(man, "r", encoding="utf-8") as f:
+                  m = json.load(f)
+              m["name"] = "مصحف العابد — إتقان للتقنية"
+              m["short_name"] = "مصحف العابد"
+              m["background_color"] = "#0B3B2E"
+              m["theme_color"] = "#0B3B2E"
+              m["description"] = "مصحف العابد المخطوط كاملاً مع التفسير والزاد اليومي"
+              with open(man, "w", encoding="utf-8") as f:
+                  json.dump(m, f, ensure_ascii=False, indent=2)
+          PY
+
+      - name: Build Flutter Web (100% identical app via CDN pages)
+        run: |
+          sed -i '/assets\/pages\//d' pubspec.yaml
+          flutter pub get
+          flutter build web --release --base-href /mushaf-alabad/
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Web Artifact for GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+      - name: Deploy Flutter Web to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -17,10 +17,14 @@ class NativeBridgeService {
   final StreamController<String> _volumeKeyCtrl = StreamController<String>.broadcast();
   final StreamController<double> _compassCtrl = StreamController<double>.broadcast();
   final StreamController<int> _openPageCtrl = StreamController<int>.broadcast();
+  final StreamController<String> _compassAccuracyCtrl = StreamController<String>.broadcast();
+  final StreamController<String> _shortcutCtrl = StreamController<String>.broadcast();
 
   Stream<String> get volumeKeyStream => _volumeKeyCtrl.stream;
   Stream<double> get compassHeadingStream => _compassCtrl.stream;
   Stream<int> get openPageStream => _openPageCtrl.stream;
+  Stream<String> get compassAccuracyStream => _compassAccuracyCtrl.stream;
+  Stream<String> get shortcutStream => _shortcutCtrl.stream;
 
   Future<dynamic> _handleNativeCall(MethodCall call) async {
     switch (call.method) {
@@ -35,6 +39,14 @@ class NativeBridgeService {
       case 'onOpenWirdPage':
         final p = (call.arguments as num?)?.toInt();
         if (p != null && p >= 1 && p <= 604) _openPageCtrl.add(p);
+        return true;
+      case 'onCompassAccuracy':
+        final acc = call.arguments as String?;
+        if (acc != null) _compassAccuracyCtrl.add(acc);
+        return true;
+      case 'onOpenShortcut':
+        final sc = call.arguments as String?;
+        if (sc != null) _shortcutCtrl.add(sc);
         return true;
       default:
         return null;
@@ -171,5 +183,63 @@ class NativeBridgeService {
     } catch (_) {
       return false;
     }
+  }
+
+  Future<void> setCompassLocation(double lat, double lng) async {
+    if (kIsWeb) return;
+    try {
+      await _nativeChannel.invokeMethod('setCompassLocation', {'lat': lat, 'lng': lng});
+    } catch (_) {}
+  }
+
+  Future<String?> consumeLaunchShortcut() async {
+    if (kIsWeb) return null;
+    try {
+      return await _nativeChannel.invokeMethod<String>('consumeLaunchShortcut');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> scheduleAdhanAlarms({
+    required bool enabled,
+    required List<Map<String, dynamic>> prayers,
+    required int durationSec,
+    required String audioPath,
+  }) async {
+    if (kIsWeb) return false;
+    try {
+      final ok = await _nativeChannel.invokeMethod<bool>('scheduleAdhanAlarms', {
+        'enabled': enabled,
+        'prayers': prayers,
+        'durationSec': durationSec,
+        'audioPath': audioPath,
+      });
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> stopAdhanNow() async {
+    if (kIsWeb) return;
+    try {
+      await _nativeChannel.invokeMethod('stopAdhanNow');
+    } catch (_) {}
+  }
+
+  Future<void> setBackgroundAudioNotification({
+    required bool show,
+    required String title,
+    required String subtitle,
+  }) async {
+    if (kIsWeb) return;
+    try {
+      await _nativeChannel.invokeMethod('setBackgroundAudioNotification', {
+        'show': show,
+        'title': title,
+        'subtitle': subtitle,
+      });
+    } catch (_) {}
   }
 }

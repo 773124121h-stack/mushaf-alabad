@@ -461,6 +461,23 @@ class StorageService {
   static const _kWidgetShowPrayers = 'widget_show_prayers';
   static const _kWidgetIntervalHours = 'widget_interval_hours';
   static const _kWidgetTheme = 'widget_theme_mode';
+  static const _kQuickTitleJump = 'opt_quick_title_jump';
+  static const _kPinchZoomEnabled = 'opt_pinch_zoom_enabled';
+  static const _kTouchLockEnabled = 'opt_touch_lock_enabled';
+  static const _kKeepScreenTimeout15 = 'opt_keep_screen_timeout_15';
+  static const _kBackgroundAudioEnabled = 'opt_bg_audio_enabled';
+  static const _kKhatmahTrackerEnabled = 'opt_khatmah_tracker_enabled';
+  static const _kAdhanEnabled = 'opt_adhan_enabled';
+  static const _kAdhanDurationSec = 'opt_adhan_duration_sec';
+  static const _kAdhanMuezzinId = 'opt_adhan_muezzin_id';
+  static const _kAdhanPrayersMask = 'opt_adhan_prayers_mask';
+  static const _kWelcomeShown = 'ui_welcome_shown';
+  static const _kSkipAllHints = 'ui_skip_all_hints';
+  static const _kSeenHints = 'ui_seen_hints';
+  static const _kKhatmahPage = 'khatmah_primary_page';
+  static const _kStreakDays = 'reading_streak_days';
+  static const _kStreakLastDate = 'reading_streak_last_date';
+  static const _kTodayPagesCount = 'reading_today_pages';
 
   Future<int> getTasbihTotal() async => (await SharedPreferences.getInstance()).getInt(_kTasbihTotal) ?? 0;
   Future<void> saveTasbihTotal(int v) async => (await SharedPreferences.getInstance()).setInt(_kTasbihTotal, v);
@@ -520,4 +537,116 @@ class StorageService {
 
   Future<String> getWidgetTheme() async => (await SharedPreferences.getInstance()).getString(_kWidgetTheme) ?? 'auto';
   Future<void> saveWidgetTheme(String t) async => (await SharedPreferences.getInstance()).setString(_kWidgetTheme, t);
+
+  // ── الإعدادات الاختيارية (مغلقة افتراضياً من الضبط) ──
+  Future<bool> getQuickTitleJump() async => (await SharedPreferences.getInstance()).getBool(_kQuickTitleJump) ?? false;
+  Future<void> saveQuickTitleJump(bool v) async => (await SharedPreferences.getInstance()).setBool(_kQuickTitleJump, v);
+
+  Future<bool> getPinchZoomEnabled() async => (await SharedPreferences.getInstance()).getBool(_kPinchZoomEnabled) ?? false;
+  Future<void> savePinchZoomEnabled(bool v) async => (await SharedPreferences.getInstance()).setBool(_kPinchZoomEnabled, v);
+
+  Future<bool> getTouchLockEnabled() async => (await SharedPreferences.getInstance()).getBool(_kTouchLockEnabled) ?? false;
+  Future<void> saveTouchLockEnabled(bool v) async => (await SharedPreferences.getInstance()).setBool(_kTouchLockEnabled, v);
+
+  Future<bool> getKeepScreenTimeout15() async => (await SharedPreferences.getInstance()).getBool(_kKeepScreenTimeout15) ?? false;
+  Future<void> saveKeepScreenTimeout15(bool v) async => (await SharedPreferences.getInstance()).setBool(_kKeepScreenTimeout15, v);
+
+  Future<bool> getBackgroundAudioEnabled() async => (await SharedPreferences.getInstance()).getBool(_kBackgroundAudioEnabled) ?? false;
+  Future<void> saveBackgroundAudioEnabled(bool v) async => (await SharedPreferences.getInstance()).setBool(_kBackgroundAudioEnabled, v);
+
+  Future<bool> getKhatmahTrackerEnabled() async => (await SharedPreferences.getInstance()).getBool(_kKhatmahTrackerEnabled) ?? false;
+  Future<void> saveKhatmahTrackerEnabled(bool v) async => (await SharedPreferences.getInstance()).setBool(_kKhatmahTrackerEnabled, v);
+
+  // ── تنبيهات الأذان الاختيارية (مغلقة افتراضياً) ──
+  Future<bool> getAdhanEnabled() async => (await SharedPreferences.getInstance()).getBool(_kAdhanEnabled) ?? false;
+  Future<void> saveAdhanEnabled(bool v) async => (await SharedPreferences.getInstance()).setBool(_kAdhanEnabled, v);
+
+  Future<int> getAdhanDurationSec() async => (await SharedPreferences.getInstance()).getInt(_kAdhanDurationSec) ?? 15;
+  Future<void> saveAdhanDurationSec(int s) async => (await SharedPreferences.getInstance()).setInt(_kAdhanDurationSec, s);
+
+  Future<String> getAdhanMuezzinId() async => (await SharedPreferences.getInstance()).getString(_kAdhanMuezzinId) ?? 'makkah';
+  Future<void> saveAdhanMuezzinId(String id) async => (await SharedPreferences.getInstance()).setString(_kAdhanMuezzinId, id);
+
+  Future<String> getAdhanPrayersMask() async => (await SharedPreferences.getInstance()).getString(_kAdhanPrayersMask) ?? '11111';
+  Future<void> saveAdhanPrayersMask(String mask) async => (await SharedPreferences.getInstance()).setString(_kAdhanPrayersMask, mask);
+
+  // ── الجولة الترحيبية والشروحات الذكية عند أول ضغط ──
+  Future<bool> getWelcomeShown() async => (await SharedPreferences.getInstance()).getBool(_kWelcomeShown) ?? false;
+  Future<void> saveWelcomeShown(bool v) async => (await SharedPreferences.getInstance()).setBool(_kWelcomeShown, v);
+
+  Future<bool> getSkipAllHints() async => (await SharedPreferences.getInstance()).getBool(_kSkipAllHints) ?? false;
+  Future<void> saveSkipAllHints(bool v) async => (await SharedPreferences.getInstance()).setBool(_kSkipAllHints, v);
+
+  Future<Set<String>> getSeenHints() async {
+    final list = (await SharedPreferences.getInstance()).getStringList(_kSeenHints) ?? const [];
+    return list.toSet();
+  }
+
+  Future<void> markHintSeen(String key) async {
+    final p = await SharedPreferences.getInstance();
+    final set = (p.getStringList(_kSeenHints) ?? const []).toSet()..add(key);
+    await p.setStringList(_kSeenHints, set.toList());
+  }
+
+  Future<void> resetAllHints() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool(_kSkipAllHints, false);
+    await p.setStringList(_kSeenHints, const []);
+  }
+
+  // ── موضع الختمة والمداومة اليومية ──
+  Future<int> getKhatmahPage() async => (await SharedPreferences.getInstance()).getInt(_kKhatmahPage) ?? 0;
+  Future<void> saveKhatmahPage(int page) async => (await SharedPreferences.getInstance()).setInt(_kKhatmahPage, page);
+
+  Future<Map<String, int>> recordDailyPageRead() async {
+    final p = await SharedPreferences.getInstance();
+    final now = DateTime.now();
+    final todayKey = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final yest = now.subtract(const Duration(days: 1));
+    final yestKey = '${yest.year}-${yest.month.toString().padLeft(2, '0')}-${yest.day.toString().padLeft(2, '0')}';
+    final last = p.getString(_kStreakLastDate) ?? '';
+    int streak = p.getInt(_kStreakDays) ?? 0;
+    int todayPages = p.getInt(_kTodayPagesCount) ?? 0;
+    if (last == todayKey) {
+      todayPages += 1;
+    } else if (last == yestKey) {
+      streak = (streak < 1 ? 1 : streak) + 1;
+      todayPages = 1;
+    } else {
+      streak = 1;
+      todayPages = 1;
+    }
+    await p.setString(_kStreakLastDate, todayKey);
+    await p.setInt(_kStreakDays, streak);
+    await p.setInt(_kTodayPagesCount, todayPages);
+    return {'streak': streak, 'todayPages': todayPages};
+  }
+
+  Future<Map<String, int>> getReadingStreakStats() async {
+    final p = await SharedPreferences.getInstance();
+    final now = DateTime.now();
+    final todayKey = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final last = p.getString(_kStreakLastDate) ?? '';
+    return {
+      'streak': p.getInt(_kStreakDays) ?? 0,
+      'todayPages': last == todayKey ? (p.getInt(_kTodayPagesCount) ?? 0) : 0,
+    };
+  }
+
+  /// إعادة إعدادات العرض والتحسينات الفنية للوضع الافتراضي دون مسح العلامات أو الملاحظات
+  Future<void> resetDisplaySettingsToDefaults() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kScrollMode, 'horizontal');
+    await saveTheme('day');
+    await p.setDouble(_kBrightness, 1.0);
+    await p.setBool(_kLandscapeReading, false);
+    await p.setBool(_kHideStatusBar, false);
+    await p.setBool(_kVolumeKeysPageTurn, false);
+    await p.setBool(_kQuickTitleJump, false);
+    await p.setBool(_kPinchZoomEnabled, false);
+    await p.setBool(_kTouchLockEnabled, false);
+    await p.setBool(_kKeepScreenTimeout15, false);
+    await p.setBool(_kBackgroundAudioEnabled, false);
+    await p.setBool(_kKhatmahTrackerEnabled, false);
+  }
 }

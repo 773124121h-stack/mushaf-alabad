@@ -1,3 +1,7 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -49,8 +53,32 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
   double? _gpsLng;
   bool _fetchingGps = false;
   StreamSubscription<double>? _compassSub;
+  StreamSubscription<String>? _compassAccSub;
   double? _compassHeading;
+  String _compassAccuracy = 'high';
   bool _compassActive = false;
+
+  // تنبيهات الأذان الاختيارية (مغلقة افتراضياً)
+  bool _adhanEnabled = false;
+  int _adhanDurationSec = 15; // 5, 15, 30, 0 (full)
+  String _adhanMuezzinId = 'makkah';
+  String _adhanPrayersMask = '11111';
+  bool _downloadingAdhan = false;
+
+  // بطاقة مداومتي اليومية (اختيارية — مغلقة افتراضياً)
+  bool _khatmahTrackerEnabled = false;
+  int _streakDays = 0;
+  int _todayPages = 0;
+  int _khatmahPage = 0;
+
+  static const List<Map<String, String>> _kAdhanMuezzins = [
+    {'id': 'default', 'name': 'تكبير خفيف مدمج (دون تحميل)', 'url': ''},
+    {'id': 'makkah', 'name': 'أذان المسجد الحرام (مكة)', 'url': 'https://www.islamcan.com/audio/adhan/azan1.mp3'},
+    {'id': 'madinah', 'name': 'أذان المسجد النبوي (المدينة)', 'url': 'https://www.islamcan.com/audio/adhan/azan2.mp3'},
+    {'id': 'afasy', 'name': 'مشاري راشد العفاسي', 'url': 'https://www.islamcan.com/audio/adhan/azan15.mp3'},
+    {'id': 'aqsa', 'name': 'أذان المسجد الأقصى', 'url': 'https://www.islamcan.com/audio/adhan/azan6.mp3'},
+    {'id': 'qatami', 'name': 'ناصر القطامي', 'url': 'https://www.islamcan.com/audio/adhan/azan18.mp3'},
+  ];
   Timer? _clockTimer;
 
   // التقويم الهجري الأساسي
@@ -89,6 +117,8 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
 
   Future<void> _startCompass() async {
     if (_compassActive) return;
+    final coords = _activeCoords();
+    await NativeBridgeService.instance.setCompassLocation(coords.$1, coords.$2);
     final ok = await NativeBridgeService.instance.startCompass();
     if (!mounted) return;
     if (ok) {
@@ -96,6 +126,10 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
       _compassSub?.cancel();
       _compassSub = NativeBridgeService.instance.compassHeadingStream.listen((h) {
         if (mounted) setState(() => _compassHeading = h);
+      });
+      _compassAccSub?.cancel();
+      _compassAccSub = NativeBridgeService.instance.compassAccuracyStream.listen((acc) {
+        if (mounted) setState(() => _compassAccuracy = acc);
       });
     }
   }
@@ -105,6 +139,8 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     _compassActive = false;
     _compassSub?.cancel();
     _compassSub = null;
+    _compassAccSub?.cancel();
+    _compassAccSub = null;
     await NativeBridgeService.instance.stopCompass();
   }
 
@@ -124,6 +160,13 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     final wP = await _storage.getWidgetShowPrayers();
     final wI = await _storage.getWidgetIntervalHours();
     final wT = await _storage.getWidgetTheme();
+    final adhanEn = await _storage.getAdhanEnabled();
+    final adhanDur = await _storage.getAdhanDurationSec();
+    final adhanM = await _storage.getAdhanMuezzinId();
+    final adhanMask = await _storage.getAdhanPrayersMask();
+    final kTrack = await _storage.getKhatmahTrackerEnabled();
+    final kStats = await _storage.getReadingStreakStats();
+    final kPage = await _storage.getKhatmahPage();
 
     final todayH = HijriCalendarService.fromGregorian(DateTime.now(), dayOffset: hOff);
 
@@ -146,6 +189,14 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
       _wShowPrayers = wP;
       _wIntervalHours = wI;
       _wTheme = wT;
+      _adhanEnabled = adhanEn;
+      _adhanDurationSec = adhanDur;
+      _adhanMuezzinId = adhanM;
+      _adhanPrayersMask = adhanMask.length == 5 ? adhanMask : '11111';
+      _khatmahTrackerEnabled = kTrack;
+      _streakDays = kStats['streak'] ?? 0;
+      _todayPages = kStats['todayPages'] ?? 0;
+      _khatmahPage = kPage;
     });
     if (_tabCtrl.index == 2) _startCompass();
     _syncWidgetSilently();
@@ -253,6 +304,37 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
   // ═══════════════════════════════════════════════════════
   // 1. موسوعة حصن المسلم الكاملة (مع تبديل كاملة / مختصرة للصباح والمساء)
   // ═══════════════════════════════════════════════════════
+    Widget _buildOptionalStreakBanner() {
+    if (!_khatmahTrackerEnabled) return const SizedBox.shrink();
+    final pct = ((_khatmahPage.clamp(0, 604) / 604.0) * 100).round();
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0B3B2E),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFD4AF37)),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          Column(children: [
+            Text('$_todayPages', style: const TextStyle(color: Color(0xFFE5C158), fontSize: 18, fontWeight: FontWeight.bold)),
+            const Text('صفحات اليوم', style: TextStyle(color: Colors.white70, fontSize: 11)),
+          ]),
+          Column(children: [
+            Text('$_streakDays يوم', style: const TextStyle(color: Color(0xFFE5C158), fontSize: 18, fontWeight: FontWeight.bold)),
+            const Text('المداومة المتتالية', style: TextStyle(color: Colors.white70, fontSize: 11)),
+          ]),
+          Column(children: [
+            Text('$pct%', style: const TextStyle(color: Color(0xFFE5C158), fontSize: 18, fontWeight: FontWeight.bold)),
+            const Text('نسبة الختمة', style: TextStyle(color: Colors.white70, fontSize: 11)),
+          ]),
+        ],
+      ),
+    );
+  }
+
   Widget _buildAdhkarTab() {
     final cat = kDhikrCategories[_selectedDhikrCat];
     final List<int> visibleIndices = [];
@@ -831,11 +913,206 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                       color: aligned ? Colors.green : _subTxt,
                     ),
                   ),
+                  if (_compassHeading != null) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: _compassAccuracy == 'low'
+                            ? Colors.amber.withOpacity(0.18)
+                            : Colors.green.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        _compassAccuracy == 'low'
+                            ? '⚠ دقة المغناطيس منخفضة — أبعد الهاتف عن المعادن وحرّكه بشكل 8'
+                            : '✓ معايرة البوصلة دقيقة (مصحّحة للشمال الجغرافي الحقيقي)',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: _compassAccuracy == 'low' ? Colors.amber.shade800 : Colors.green.shade700,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
+          const SizedBox(height: 12),
+          _buildOptionalAdhanCard(times),
         ],
+      ),
+    );
+  }
+
+  Future<String> _ensureMuezzinAudioFile(String muezzinId) async {
+    if (kIsWeb) return '';
+    if (muezzinId == 'default') return '';
+    final m = _kAdhanMuezzins.firstWhere((e) => e['id'] == muezzinId, orElse: () => _kAdhanMuezzins.first);
+    final url = m['url'] ?? '';
+    if (url.isEmpty) return '';
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final f = File('${dir.path}/adhan_$muezzinId.mp3');
+      if (await f.exists() && await f.length() > 2048) return f.path;
+      setState(() => _downloadingAdhan = true);
+      final resp = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 25));
+      if (resp.statusCode == 200 && resp.bodyBytes.length > 2048) {
+        await f.writeAsBytes(resp.bodyBytes, flush: true);
+        return f.path;
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _downloadingAdhan = false);
+    }
+    return '';
+  }
+
+  Future<void> _applyAdhanSchedule(DailyPrayerTimes times) async {
+    await _storage.saveAdhanEnabled(_adhanEnabled);
+    await _storage.saveAdhanDurationSec(_adhanDurationSec);
+    await _storage.saveAdhanMuezzinId(_adhanMuezzinId);
+    await _storage.saveAdhanPrayersMask(_adhanPrayersMask);
+    final audioPath = _adhanEnabled ? await _ensureMuezzinAudioFile(_adhanMuezzinId) : '';
+    final mask = _adhanPrayersMask.padRight(5, '1');
+    final list = [
+      {'name': 'الفجر', 'hour': times.fajr.hour, 'minute': times.fajr.minute, 'enabled': mask[0] == '1'},
+      {'name': 'الظهر', 'hour': times.dhuhr.hour, 'minute': times.dhuhr.minute, 'enabled': mask[1] == '1'},
+      {'name': 'العصر', 'hour': times.asr.hour, 'minute': times.asr.minute, 'enabled': mask[2] == '1'},
+      {'name': 'المغرب', 'hour': times.maghrib.hour, 'minute': times.maghrib.minute, 'enabled': mask[3] == '1'},
+      {'name': 'العشاء', 'hour': times.isha.hour, 'minute': times.isha.minute, 'enabled': mask[4] == '1'},
+    ];
+    await NativeBridgeService.instance.scheduleAdhanAlarms(
+      enabled: _adhanEnabled,
+      prayers: list,
+      durationSec: _adhanDurationSec,
+      audioPath: audioPath,
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_adhanEnabled ? 'تم تفعيل تنبيهات الأذان بنجاح ✓' : 'تم إيقاف تنبيهات الأذان'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  Widget _buildOptionalAdhanCard(DailyPrayerTimes times) {
+    const pNames = ['الفجر', 'الظهر', 'العصر', 'المغرب', 'العشاء'];
+    final mask = _adhanPrayersMask.padRight(5, '1');
+    return Card(
+      color: _card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: Color(0x55D4AF37)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              activeColor: const Color(0xFFD4AF37),
+              title: Text('تنبيهات الأذان (اختياري)', style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 14.5)),
+              subtitle: Text('مغلق افتراضياً — مع اختيار المؤذن ومدة الأذان وزر الإيقاف المباشر', style: TextStyle(color: _subTxt, fontSize: 11.5)),
+              value: _adhanEnabled,
+              onChanged: (v) async {
+                setState(() => _adhanEnabled = v);
+                await _applyAdhanSchedule(times);
+              },
+            ),
+            if (_adhanEnabled) ...[
+              const Divider(height: 16),
+              Text('الصلوات المفعّلة:', style: TextStyle(color: _subTxt, fontSize: 12, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: List.generate(5, (i) {
+                  final on = mask[i] == '1';
+                  return FilterChip(
+                    label: Text(pNames[i], style: const TextStyle(fontSize: 12)),
+                    selected: on,
+                    selectedColor: const Color(0xFF0B3B2E),
+                    labelStyle: TextStyle(color: on ? const Color(0xFFE5C158) : _txt),
+                    onSelected: (v) {
+                      final chars = mask.split('');
+                      chars[i] = v ? '1' : '0';
+                      setState(() => _adhanPrayersMask = chars.join());
+                    },
+                  );
+                }),
+              ),
+              const SizedBox(height: 10),
+              Text('صوت المؤذن (يُحمّل مرة واحدة ويعمل دون إنترنت):', style: TextStyle(color: _subTxt, fontSize: 12, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              DropdownButtonFormField<String>(
+                value: _kAdhanMuezzins.any((m) => m['id'] == _adhanMuezzinId) ? _adhanMuezzinId : 'default',
+                dropdownColor: _card,
+                style: TextStyle(color: _txt, fontSize: 13),
+                decoration: InputDecoration(
+                  isDense: true,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                items: _kAdhanMuezzins
+                    .map((m) => DropdownMenuItem(value: m['id'], child: Text(m['name']!)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setState(() => _adhanMuezzinId = v);
+                },
+              ),
+              const SizedBox(height: 10),
+              Text('مدة تشغيل الأذان:', style: TextStyle(color: _subTxt, fontSize: 12, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: const [
+                  (5, '5 ثوانٍ (تكبير)'),
+                  (15, '15 ثانية'),
+                  (30, '30 ثانية'),
+                  (0, 'الأذان كاملاً'),
+                ].map((opt) {
+                  final sel = _adhanDurationSec == opt.$1;
+                  return ChoiceChip(
+                    label: Text(opt.$2, style: const TextStyle(fontSize: 11.5)),
+                    selected: sel,
+                    selectedColor: const Color(0xFF0B3B2E),
+                    labelStyle: TextStyle(color: sel ? const Color(0xFFE5C158) : _txt),
+                    onSelected: (_) => setState(() => _adhanDurationSec = opt.$1),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0B3B2E),
+                        foregroundColor: const Color(0xFFE5C158),
+                      ),
+                      onPressed: _downloadingAdhan ? null : () => _applyAdhanSchedule(times),
+                      icon: _downloadingAdhan
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFE5C158)))
+                          : const Icon(Icons.notifications_active, size: 18),
+                      label: Text(_downloadingAdhan ? 'جاري تحميل الصوت…' : 'حفظ وتفعيل الأذان'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: () => NativeBridgeService.instance.stopAdhanNow(),
+                    child: const Text('إيقاف'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

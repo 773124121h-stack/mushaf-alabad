@@ -38,7 +38,13 @@ import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
+import android.hardware.GeomagneticField
 import android.hardware.SensorManager
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.os.Handler
+import android.os.Looper
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
@@ -60,11 +66,18 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
     private var volumeKeysEnabled: Boolean = false
     private var audioPlaying: Boolean = false
     private var launchWirdPage: Int? = null
+    private var launchShortcut: String? = null
 
     private var sensorManager: SensorManager? = null
     private var accelData: FloatArray? = null
     private var magnetData: FloatArray? = null
     private var compassListening: Boolean = false
+    private var compassDesired: Boolean = false
+    private var usingRotationVector: Boolean = false
+    private var smoothSin: Double = 0.0
+    private var smoothCos: Double = 0.0
+    private var hasSmoothHeading: Boolean = false
+    private var compassDeclination: Float = 0f
     private var lastHeadingSent: Long = 0L
 
     private var pendingLocationResult: MethodChannel.Result? = null
@@ -74,6 +87,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
     override fun onCreate(savedInstanceState: Bundle?) {{
         super.onCreate(savedInstanceState)
         extractWirdPage(intent)
+        extractShortcut(intent)
     }}
 
     override fun onNewIntent(intent: Intent) {{
@@ -83,6 +97,19 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
         if (p != null) {{
             nativeChannel?.invokeMethod("onOpenWirdPage", p)
         }}
+        val sc = extractShortcut(intent)
+        if (sc != null) {{
+            nativeChannel?.invokeMethod("onOpenShortcut", sc)
+        }}
+    }}
+
+    private fun extractShortcut(intent: Intent?): String? {{
+        val sc = intent?.getStringExtra("mushaf_shortcut")
+        if (!sc.isNullOrEmpty()) {{
+            launchShortcut = sc
+            return sc
+        }}
+        return null
     }}
 
     private fun extractWirdPage(intent: Intent?): Int? {{
@@ -133,7 +160,48 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
                     result.success(startCompassSensors())
                 }}
                 "stopCompass" -> {{
+                    compassDesired = false
                     stopCompassSensors()
+                    result.success(true)
+                }}
+                "setCompassLocation" -> {{
+                    val lat = (call.argument<Double>("lat") ?: 0.0).toFloat()
+                    val lng = (call.argument<Double>("lng") ?: 0.0).toFloat()
+                    try {{
+                        compassDeclination = GeomagneticField(lat, lng, 0f, System.currentTimeMillis()).declination
+                    }} catch (_: Exception) {{
+                        compassDeclination = 0f
+                    }}
+                    result.success(true)
+                }}
+                "consumeLaunchShortcut" -> {{
+                    val sc = launchShortcut
+                    launchShortcut = null
+                    result.success(sc)
+                }}
+                "scheduleAdhanAlarms" -> {{
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    val prayers = call.argument<List<Map<String, Any>>>("prayers") ?: emptyList()
+                    val durationSec = call.argument<Int>("durationSec") ?: 15
+                    val audioPath = call.argument<String>("audioPath") ?: ""
+                    if (enabled && Build.VERSION.SDK_INT >= 33) {{
+                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                            != PackageManager.PERMISSION_GRANTED) {{
+                            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
+                        }}
+                    }}
+                    AdhanAlarmReceiver.scheduleAll(this, enabled, prayers, durationSec, audioPath)
+                    result.success(true)
+                }}
+                "stopAdhanNow" -> {{
+                    AdhanAlarmReceiver.stopActivePlayback(this)
+                    result.success(true)
+                }}
+                "setBackgroundAudioNotification" -> {{
+                    val show = call.argument<Boolean>("show") ?: false
+                    val title = call.argument<String>("title") ?: "مصحف العابد"
+                    val subtitle = call.argument<String>("subtitle") ?: "التلاوة الصوتية قيد التشغيل"
+                    updateBackgroundAudioNotif(show, title, subtitle)
                     result.success(true)
                 }}
                 "getCurrentLocation" -> {{
@@ -214,6 +282,20 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
     private fun startCompassSensors(): Boolean {{
         val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return false
         sensorManager = sm
+        stopCompassSensors()
+        compassDesired = true
+        accelData = null
+        magnetData = null
+        hasSmoothHeading = false
+
+        val rotVec = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        if (rotVec != null) {{
+            usingRotationVector = true
+            sm.registerListener(this, rotVec, SensorManager.SENSOR_DELAY_UI)
+            compassListening = true
+            return true
+        }}
+        usingRotationVector = false
         val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val magnet = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
         if (accel == null || magnet == null) return false
@@ -228,6 +310,9 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
             sensorManager?.unregisterListener(this)
             compassListening = false
         }}
+        accelData = null
+        magnetData = null
+        hasSmoothHeading = false
     }}
 
     override fun onPause() {{
@@ -235,28 +320,99 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
         stopCompassSensors()
     }}
 
-    override fun onSensorChanged(event: SensorEvent) {{
-        if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {{
-            accelData = event.values.clone()
-        }} else if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) {{
-            magnetData = event.values.clone()
-        }}
-        val a = accelData ?: return
-        val m = magnetData ?: return
-        val now = System.currentTimeMillis()
-        if (now - lastHeadingSent < 80) return
-        val rMat = FloatArray(9)
-        val iMat = FloatArray(9)
-        if (SensorManager.getRotationMatrix(rMat, iMat, a, m)) {{
-            val orient = FloatArray(3)
-            SensorManager.getOrientation(rMat, orient)
-            val az = ((Math.toDegrees(orient[0].toDouble()) + 360.0) % 360.0)
-            lastHeadingSent = now
-            nativeChannel?.invokeMethod("onCompassHeading", az)
+    override fun onResume() {{
+        super.onResume()
+        if (compassDesired && !compassListening) {{
+            startCompassSensors()
         }}
     }}
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {{}}
+    override fun onSensorChanged(event: SensorEvent) {{
+        var rawAzDeg: Double? = null
+        if (usingRotationVector && event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {{
+            val rMat = FloatArray(9)
+            val orient = FloatArray(3)
+            SensorManager.getRotationMatrixFromVector(rMat, event.values)
+            SensorManager.getOrientation(rMat, orient)
+            rawAzDeg = Math.toDegrees(orient[0].toDouble())
+        }} else if (!usingRotationVector) {{
+            if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {{
+                accelData = event.values.clone()
+            }} else if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) {{
+                magnetData = event.values.clone()
+            }}
+            val a = accelData ?: return
+            val m = magnetData ?: return
+            val rMat = FloatArray(9)
+            val iMat = FloatArray(9)
+            if (SensorManager.getRotationMatrix(rMat, iMat, a, m)) {{
+                val orient = FloatArray(3)
+                SensorManager.getOrientation(rMat, orient)
+                rawAzDeg = Math.toDegrees(orient[0].toDouble())
+            }}
+        }}
+        val deg = rawAzDeg ?: return
+        val trueDeg = (deg + compassDeclination.toDouble() + 360.0) % 360.0
+        val rad = Math.toRadians(trueDeg)
+        val alpha = 0.25
+        if (!hasSmoothHeading) {{
+            smoothSin = Math.sin(rad)
+            smoothCos = Math.cos(rad)
+            hasSmoothHeading = true
+        }} else {{
+            smoothSin = alpha * Math.sin(rad) + (1.0 - alpha) * smoothSin
+            smoothCos = alpha * Math.cos(rad) + (1.0 - alpha) * smoothCos
+        }}
+        val now = System.currentTimeMillis()
+        if (now - lastHeadingSent < 65) return
+        val smoothAz = ((Math.toDegrees(Math.atan2(smoothSin, smoothCos)) + 360.0) % 360.0)
+        lastHeadingSent = now
+        nativeChannel?.invokeMethod("onCompassHeading", smoothAz)
+    }}
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {{
+        if (sensor == null) return
+        if (sensor.type == Sensor.TYPE_MAGNETIC_FIELD || sensor.type == Sensor.TYPE_ROTATION_VECTOR) {{
+            val level = when (accuracy) {{
+                SensorManager.SENSOR_STATUS_ACCURACY_HIGH -> "high"
+                SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM -> "medium"
+                else -> "low"
+            }}
+            nativeChannel?.invokeMethod("onCompassAccuracy", level)
+        }}
+    }}
+
+    private fun updateBackgroundAudioNotif(show: Boolean, title: String, subtitle: String) {{
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
+        val chId = "mushaf_bg_audio"
+        if (!show) {{
+            nm.cancel(7720)
+            return
+        }}
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+            val ch = android.app.NotificationChannel(chId, "تلاوة مصحف العابد", android.app.NotificationManager.IMPORTANCE_LOW)
+            nm.createNotificationChannel(ch)
+        }}
+        val openIntent = packageManager.getLaunchIntentForPackage(packageName)
+        val pi = android.app.PendingIntent.getActivity(
+            this, 7721, openIntent,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+            android.app.Notification.Builder(this, chId)
+        }} else {{
+            @Suppress("DEPRECATION")
+            android.app.Notification.Builder(this)
+        }}
+        val notif = builder
+            .setSmallIcon(applicationInfo.icon)
+            .setContentTitle(title)
+            .setContentText(subtitle)
+            .setOngoing(true)
+            .setContentIntent(pi)
+            .build()
+        nm.notify(7720, notif)
+    }}
 
     private fun handleGetLocation(result: MethodChannel.Result) {{
         val fineOk = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -808,6 +964,251 @@ if os.path.exists(manifest_path):
     if "WirdAlarmReceiver" not in mtxt:
         mtxt = mtxt.replace("</application>", receivers_xml + "\n    </application>", 1)
 
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        f.write(mtxt)
+
+# 6. Write AdhanAlarmReceiver.kt & App Shortcuts XML
+adhan_receiver_kt = f"""package {pkg_name}
+
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import java.io.File
+import java.util.Calendar
+
+class AdhanAlarmReceiver : BroadcastReceiver() {{
+    companion object {{
+        const val ACTION_PLAY_ADHAN = "com.alabad.mushaf.ACTION_PLAY_ADHAN"
+        const val ACTION_STOP_ADHAN = "com.alabad.mushaf.ACTION_STOP_ADHAN"
+        private const val CH_ID = "mushaf_adhan_alerts"
+        private const val NOTIF_ID = 7801
+        private var mediaPlayer: MediaPlayer? = null
+        private val stopHandler = Handler(Looper.getMainLooper())
+        private var stopRunnable: Runnable? = null
+
+        fun stopActivePlayback(context: Context) {{
+            try {{
+                stopRunnable?.let {{ stopHandler.removeCallbacks(it) }}
+                stopRunnable = null
+                mediaPlayer?.let {{
+                    if (it.isPlaying) it.stop()
+                    it.release()
+                }}
+                mediaPlayer = null
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.cancel(NOTIF_ID)
+            }} catch (_: Exception) {{}}
+        }}
+
+        fun scheduleAll(
+            context: Context,
+            enabled: Boolean,
+            prayers: List<Map<String, Any>>,
+            durationSec: Int,
+            audioPath: String
+        ) {{
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            for (i in 0..4) {{
+                val cancelIntent = Intent(context, AdhanAlarmReceiver::class.java).apply {{
+                    action = ACTION_PLAY_ADHAN
+                }}
+                val pi = PendingIntent.getBroadcast(
+                    context, 8100 + i, cancelIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                am.cancel(pi)
+            }}
+            if (!enabled) return
+            val now = Calendar.getInstance()
+            prayers.forEachIndexed {{ idx, item ->
+                if (idx > 4) return@forEachIndexed
+                val active = (item["enabled"] as? Boolean) ?: false
+                if (!active) return@forEachIndexed
+                val name = (item["name"] as? String) ?: "الصلاة"
+                val hour = (item["hour"] as? Number)?.toInt() ?: return@forEachIndexed
+                val minute = (item["minute"] as? Number)?.toInt() ?: return@forEachIndexed
+                val cal = Calendar.getInstance().apply {{
+                    set(Calendar.HOUR_OF_DAY, hour)
+                    set(Calendar.MINUTE, minute)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                    if (before(now)) add(Calendar.DAY_OF_YEAR, 1)
+                }}
+                val intent = Intent(context, AdhanAlarmReceiver::class.java).apply {{
+                    action = ACTION_PLAY_ADHAN
+                    putExtra("prayer_name", name)
+                    putExtra("duration_sec", durationSec)
+                    putExtra("audio_path", audioPath)
+                }}
+                val pi = PendingIntent.getBroadcast(
+                    context, 8100 + idx, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                try {{
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+                    }} else {{
+                        am.set(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+                    }}
+                }} catch (_: Exception) {{}}
+            }}
+        }}
+    }}
+
+    override fun onReceive(context: Context, intent: Intent) {{
+        if (intent.action == ACTION_STOP_ADHAN) {{
+            stopActivePlayback(context)
+            return
+        }}
+        val prayerName = intent.getStringExtra("prayer_name") ?: "الصلاة"
+        val durationSec = intent.getIntExtra("duration_sec", 15)
+        val audioPath = intent.getStringExtra("audio_path") ?: ""
+
+        stopActivePlayback(context)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        if (nm != null) {{
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                val ch = NotificationChannel(CH_ID, "تنبيهات الأذان", NotificationManager.IMPORTANCE_HIGH)
+                nm.createNotificationChannel(ch)
+            }}
+            val stopIntent = Intent(context, AdhanAlarmReceiver::class.java).apply {{
+                action = ACTION_STOP_ADHAN
+            }}
+            val stopPi = PendingIntent.getBroadcast(
+                context, 7802, stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val openIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            val openPi = PendingIntent.getActivity(
+                context, 7803, openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                Notification.Builder(context, CH_ID)
+            }} else {{
+                @Suppress("DEPRECATION")
+                Notification.Builder(context)
+            }}
+            @Suppress("DEPRECATION")
+            val notif = b
+                .setSmallIcon(context.applicationInfo.icon)
+                .setContentTitle("حان الآن موعد أذان $prayerName")
+                .setContentText("مصحف العابد • اضغط لإيقاف الأذان")
+                .setAutoCancel(true)
+                .setContentIntent(openPi)
+                .addAction(0, "إيقاف الأذان", stopPi)
+                .build()
+            nm.notify(NOTIF_ID, notif)
+        }}
+
+        try {{
+            val mp = MediaPlayer()
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            val f = if (audioPath.isNotEmpty()) File(audioPath) else null
+            if (f != null && f.exists() && f.length() > 1024) {{
+                mp.setDataSource(f.absolutePath)
+            }} else {{
+                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                mp.setDataSource(context, uri)
+            }}
+            mp.setOnCompletionListener {{ stopActivePlayback(context) }}
+            mp.prepare()
+            mp.start()
+            mediaPlayer = mp
+            if (durationSec > 0) {{
+                val r = Runnable {{ stopActivePlayback(context) }}
+                stopRunnable = r
+                stopHandler.postDelayed(r, durationSec * 1000L)
+            }}
+        }} catch (_: Exception) {{}}
+    }}
+}}
+"""
+
+shortcuts_xml = f"""<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_continue"
+        android:enabled="true"
+        android:shortcutShortLabel="متابعة القراءة"
+        android:shortcutLongLabel="متابعة القراءة في مصحف العابد">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="{pkg_name}"
+            android:targetClass="{pkg_name}.MainActivity">
+            <extra android:name="mushaf_shortcut" android:value="continue" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_adhkar"
+        android:enabled="true"
+        android:shortcutShortLabel="الأذكار"
+        android:shortcutLongLabel="أذكار الصباح والمساء وحصن المسلم">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="{pkg_name}"
+            android:targetClass="{pkg_name}.MainActivity">
+            <extra android:name="mushaf_shortcut" android:value="adhkar" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_prayer"
+        android:enabled="true"
+        android:shortcutShortLabel="المسبحة والصلاة"
+        android:shortcutLongLabel="المسبحة والقبلة ومواقيت الصلاة">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="{pkg_name}"
+            android:targetClass="{pkg_name}.MainActivity">
+            <extra android:name="mushaf_shortcut" android:value="prayer" />
+        </intent>
+    </shortcut>
+</shortcuts>
+"""
+
+with open(os.path.join(os.path.dirname(kt_path), "AdhanAlarmReceiver.kt"), "w", encoding="utf-8") as f:
+    f.write(adhan_receiver_kt)
+with open(os.path.join(res_dir, "xml", "shortcuts.xml"), "w", encoding="utf-8") as f:
+    f.write(shortcuts_xml)
+
+if os.path.exists(manifest_path):
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        mtxt = f.read()
+    if "AdhanAlarmReceiver" not in mtxt:
+        mtxt = mtxt.replace(
+            "</application>",
+            """        <receiver android:name=".AdhanAlarmReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="com.alabad.mushaf.ACTION_PLAY_ADHAN" />
+                <action android:name="com.alabad.mushaf.ACTION_STOP_ADHAN" />
+            </intent-filter>
+        </receiver>
+    </application>""",
+            1,
+        )
+    if "android.app.shortcuts" not in mtxt:
+        mtxt = mtxt.replace(
+            "</activity>",
+            """            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity>""",
+            1,
+        )
     with open(manifest_path, "w", encoding="utf-8") as f:
         f.write(mtxt)
 
