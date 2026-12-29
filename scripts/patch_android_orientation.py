@@ -393,7 +393,9 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
             val ch = android.app.NotificationChannel(chId, "تلاوة مصحف العابد", android.app.NotificationManager.IMPORTANCE_LOW)
             nm.createNotificationChannel(ch)
         }}
-        val openIntent = packageManager.getLaunchIntentForPackage(packageName)
+        val openIntent = Intent(this, MainActivity::class.java).apply {{
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }}
         val pi = android.app.PendingIntent.getActivity(
             this, 7721, openIntent,
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
@@ -1089,7 +1091,9 @@ class AdhanAlarmReceiver : BroadcastReceiver() {{
                 context, 7802, stopIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val openIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            val openIntent = Intent(context, MainActivity::class.java).apply {{
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }}
             val openPi = PendingIntent.getActivity(
                 context, 7803, openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -1125,7 +1129,9 @@ class AdhanAlarmReceiver : BroadcastReceiver() {{
                 mp.setDataSource(f.absolutePath)
             }} else {{
                 val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                mp.setDataSource(context, uri)
+                if (uri != null) {{
+                    mp.setDataSource(context, uri)
+                }}
             }}
             mp.setOnCompletionListener {{ stopActivePlayback(context) }}
             mp.prepare()
@@ -1141,13 +1147,28 @@ class AdhanAlarmReceiver : BroadcastReceiver() {{
 }}
 """
 
+os.makedirs(os.path.join(res_dir, "values"), exist_ok=True)
+shortcuts_strings_xml = """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_continue_short">متابعة القراءة</string>
+    <string name="shortcut_continue_long">متابعة القراءة في مصحف العابد</string>
+    <string name="shortcut_adhkar_short">الأذكار</string>
+    <string name="shortcut_adhkar_long">أذكار الصباح والمساء وحصن المسلم</string>
+    <string name="shortcut_prayer_short">المسبحة والصلاة</string>
+    <string name="shortcut_prayer_long">المسبحة والقبلة ومواقيت الصلاة</string>
+</resources>
+"""
+with open(os.path.join(res_dir, "values", "mushaf_shortcuts_strings.xml"), "w", encoding="utf-8") as f:
+    f.write(shortcuts_strings_xml)
+
 shortcuts_xml = f"""<?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:shortcutId="shortcut_continue"
         android:enabled="true"
-        android:shortcutShortLabel="متابعة القراءة"
-        android:shortcutLongLabel="متابعة القراءة في مصحف العابد">
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_continue_short"
+        android:shortcutLongLabel="@string/shortcut_continue_long">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="{pkg_name}"
@@ -1158,8 +1179,9 @@ shortcuts_xml = f"""<?xml version="1.0" encoding="utf-8"?>
     <shortcut
         android:shortcutId="shortcut_adhkar"
         android:enabled="true"
-        android:shortcutShortLabel="الأذكار"
-        android:shortcutLongLabel="أذكار الصباح والمساء وحصن المسلم">
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_adhkar_short"
+        android:shortcutLongLabel="@string/shortcut_adhkar_long">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="{pkg_name}"
@@ -1170,8 +1192,9 @@ shortcuts_xml = f"""<?xml version="1.0" encoding="utf-8"?>
     <shortcut
         android:shortcutId="shortcut_prayer"
         android:enabled="true"
-        android:shortcutShortLabel="المسبحة والصلاة"
-        android:shortcutLongLabel="المسبحة والقبلة ومواقيت الصلاة">
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_prayer_short"
+        android:shortcutLongLabel="@string/shortcut_prayer_long">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="{pkg_name}"
