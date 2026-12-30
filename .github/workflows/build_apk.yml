@@ -88,7 +88,7 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "Configuring fixed release signing keystore..."
-            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release.jks
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > android/app/release.jks
             cat << EOF > android/key.properties
           storePassword=$KEYSTORE_PASSWORD
           keyPassword=$KEY_PASSWORD
@@ -103,15 +103,16 @@ jobs:
               with open(kts_path, "r", encoding="utf-8") as f:
                   txt = f.read()
               if "key.properties" not in txt:
-                  header = '''import java.util.Properties
-          import java.io.FileInputStream
-          val keystoreProperties = Properties()
+                  imports = "import java.util.Properties\nimport java.io.FileInputStream\n"
+                  props_block = '''val keystoreProperties = Properties()
           val keystorePropertiesFile = rootProject.file("key.properties")
           if (keystorePropertiesFile.exists()) {
               keystoreProperties.load(FileInputStream(keystorePropertiesFile))
           }
-          '''
-                  txt = header + "\n" + txt
+
+          android {'''
+                  txt = imports + txt
+                  txt = txt.replace("android {", props_block, 1)
                   signing_block = '''    signingConfigs {
                   create("release") {
                       keyAlias = keystoreProperties.getProperty("keyAlias")
