@@ -691,6 +691,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
   Widget _buildPrayerQiblaTab() {
     final now = DateTime.now();
     final (lat, lng, tz, cityName) = _activeCoords();
+    final city = PrayerTimesService.findCity(_cityId);
     final times = PrayerTimesService.calculate(
       date: now,
       lat: lat,
