@@ -1179,7 +1179,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: const Color(0x66D4AF37)),
-                    color: _isNight ? const Color(0xFF15251F) : const Color(0xFFFAF6EB),
+                    color: _isDark ? const Color(0xFF15251F) : const Color(0xFFFAF6EB),
                   ),
                   child: Row(
                     children: [
@@ -1538,8 +1538,8 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                       final isPreviewing = _previewingMuezzinId == id;
                       return Card(
                         color: isSelected
-                            ? (_isNight ? const Color(0xFF14382B) : const Color(0xFFEAF4EE))
-                            : (_isNight ? const Color(0xFF1A2220) : Colors.white),
+                            ? (_isDark ? const Color(0xFF14382B) : const Color(0xFFEAF4EE))
+                            : (_isDark ? const Color(0xFF1A2220) : Colors.white),
                         margin: const EdgeInsets.only(bottom: 8),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
