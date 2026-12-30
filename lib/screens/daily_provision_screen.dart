@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
+import 'package:audioplayers/audioplayers.dart';
 import 'package:path_provider/path_provider.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -64,6 +65,11 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
   String _adhanMuezzinId = 'makkah';
   String _adhanPrayersMask = '11111';
   bool _downloadingAdhan = false;
+  double _adhanVolume = 0.85;
+  bool _adhanVibrate = true;
+  Map<String, int> _prayerOffsets = {'fajr': 0, 'dhuhr': 0, 'asr': 0, 'maghrib': 0, 'isha': 0};
+  final AudioPlayer _adhanPreviewPlayer = AudioPlayer();
+  String _previewingMuezzinId = '';
 
   // بطاقة مداومتي اليومية (اختيارية — مغلقة افتراضياً)
   bool _khatmahTrackerEnabled = false;
@@ -165,6 +171,9 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     final adhanM = await _storage.getAdhanMuezzinId();
     final adhanMask = await _storage.getAdhanPrayersMask();
     final kTrack = await _storage.getKhatmahTrackerEnabled();
+    final aVol = await _storage.getAdhanVolume();
+    final aVib = await _storage.getAdhanVibrate();
+    final pOff = await _storage.getPrayerOffsets();
     final kStats = await _storage.getReadingStreakStats();
     final kPage = await _storage.getKhatmahPage();
 
@@ -194,6 +203,9 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
       _adhanMuezzinId = adhanM;
       _adhanPrayersMask = adhanMask.length == 5 ? adhanMask : '11111';
       _khatmahTrackerEnabled = kTrack;
+      _adhanVolume = aVol;
+      _adhanVibrate = aVib;
+      _prayerOffsets = pOff;
       _streakDays = kStats['streak'] ?? 0;
       _todayPages = kStats['todayPages'] ?? 0;
       _khatmahPage = kPage;
@@ -219,6 +231,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
       lng: lng,
       tzOffsetHours: tz,
       method: _calcMethod,
+      minuteOffsets: _prayerOffsets,
     );
     final next = times.nextPrayer(now);
     final hijri = HijriCalendarService.fromGregorian(now, dayOffset: _hijriOffset);
@@ -248,6 +261,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     _clockTimer?.cancel();
     _stopCompass();
     _tabCtrl.removeListener(_onTabChanged);
+    _adhanPreviewPlayer.dispose();
     _tabCtrl.dispose();
     super.dispose();
   }
@@ -286,7 +300,11 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
         body: SafeArea(
           top: false,
           bottom: true,
-          child: TabBarView(
+          child: Column(
+            children: [
+              _buildOptionalStreakBanner(),
+              Expanded(
+                child: TabBarView(
             controller: _tabCtrl,
             children: [
               _buildAdhkarTab(),
@@ -294,6 +312,9 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
               _buildPrayerQiblaTab(),
               _buildHijriCalendarTab(),
               _buildWidgetSettingsTab(),
+            ],
+          ),
+              ),
             ],
           ),
         ),
@@ -676,6 +697,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
       lng: lng,
       tzOffsetHours: tz,
       method: _calcMethod,
+      minuteOffsets: _prayerOffsets,
     );
     final next = times.nextPrayer(now);
     final qiblaBearing = PrayerTimesService.calculateQiblaBearing(lat, lng);
@@ -720,29 +742,64 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.location_city, color: Color(0xFFD4AF37), size: 20),
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => _openCountryPickerSheet(city.country),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0x55D4AF37)),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.public, color: Color(0xFFD4AF37), size: 17),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('الدولة', style: TextStyle(fontSize: 10, color: _subTxt)),
+                                      Text(city.country, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: _txt)),
+                                    ],
+                                  ),
+                                ),
+                                Icon(Icons.arrow_drop_down, color: _subTxt, size: 18),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            isExpanded: true,
-                            dropdownColor: _card,
-                            value: _cityId,
-                            style: TextStyle(color: _txt, fontSize: 13.5, fontWeight: FontWeight.w600),
-                            items: [
-                              for (final c in kPresetCities)
-                                DropdownMenuItem(value: c.id, child: Text('${c.name} — ${c.country}')),
-                            ],
-                            onChanged: (v) {
-                              if (v == null) return;
-                              setState(() {
-                                _cityId = v;
-                                _useGps = false;
-                              });
-                              _storage.savePrayerCityId(v);
-                              _storage.savePrayerGps(false);
-                              _syncWidgetSilently();
-                            },
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => _openCityPickerSheet(city.country),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0x55D4AF37)),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.location_city, color: Color(0xFFD4AF37), size: 17),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('المحافظة / المدينة', style: TextStyle(fontSize: 10, color: _subTxt)),
+                                      Text(city.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: _txt)),
+                                    ],
+                                  ),
+                                ),
+                                Icon(Icons.arrow_drop_down, color: _subTxt, size: 18),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -805,6 +862,61 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                           ),
                         ),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    childrenPadding: const EdgeInsets.only(bottom: 4),
+                    title: Text('ضبط دقيق للمواقيت بالدقائق (±15 دقيقة)', style: TextStyle(fontSize: 12, color: _subTxt, fontWeight: FontWeight.w600)),
+                    children: [
+                      for (final item in const [
+                        ('fajr', 'الفجر'),
+                        ('dhuhr', 'الظهر'),
+                        ('asr', 'العصر'),
+                        ('maghrib', 'المغرب'),
+                        ('isha', 'العشاء'),
+                      ])
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(item.$2, style: TextStyle(color: _txt, fontSize: 12.5)),
+                            Row(
+                              children: [
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.remove_circle_outline, size: 19, color: Color(0xFFD4AF37)),
+                                  onPressed: () {
+                                    final cur = _prayerOffsets[item.$1] ?? 0;
+                                    if (cur <= -15) return;
+                                    setState(() => _prayerOffsets[item.$1] = cur - 1);
+                                    _storage.savePrayerOffsets(_prayerOffsets);
+                                    _syncWidgetSilently();
+                                  },
+                                ),
+                                SizedBox(
+                                  width: 44,
+                                  child: Text(
+                                    '${(_prayerOffsets[item.$1] ?? 0) > 0 ? "+" : ""}${_prayerOffsets[item.$1] ?? 0} د',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 12),
+                                  ),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.add_circle_outline, size: 19, color: Color(0xFFD4AF37)),
+                                  onPressed: () {
+                                    final cur = _prayerOffsets[item.$1] ?? 0;
+                                    if (cur >= 15) return;
+                                    setState(() => _prayerOffsets[item.$1] = cur + 1);
+                                    _storage.savePrayerOffsets(_prayerOffsets);
+                                    _syncWidgetSilently();
+                                  },
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                     ],
                   ),
                 ],
@@ -984,11 +1096,15 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
       {'name': 'المغرب', 'hour': times.maghrib.hour, 'minute': times.maghrib.minute, 'enabled': mask[3] == '1'},
       {'name': 'العشاء', 'hour': times.isha.hour, 'minute': times.isha.minute, 'enabled': mask[4] == '1'},
     ];
+    await _storage.saveAdhanVolume(_adhanVolume);
+    await _storage.saveAdhanVibrate(_adhanVibrate);
     await NativeBridgeService.instance.scheduleAdhanAlarms(
       enabled: _adhanEnabled,
       prayers: list,
       durationSec: _adhanDurationSec,
       audioPath: audioPath,
+      volume: _adhanVolume,
+      vibrate: _adhanVibrate,
     );
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1062,10 +1178,55 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                     .map((m) => DropdownMenuItem(value: m['id'], child: Text(m['name']!)))
                     .toList(),
                 onChanged: (v) {
-                  if (v != null) setState(() => _adhanMuezzinId = v);
+                  if (v != null) {
+                    setState(() => _adhanMuezzinId = v);
+                    _previewMuezzinVoice(v);
+                  }
                 },
               ),
-              const SizedBox(height: 10),
+              if (_previewingMuezzinId.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    const Icon(Icons.volume_up, size: 16, color: Color(0xFFD4AF37)),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text('جاري معاينة صوت المؤذن…', style: TextStyle(color: _subTxt, fontSize: 11.5))),
+                    TextButton.icon(
+                      onPressed: _stopMuezzinPreview,
+                      icon: const Icon(Icons.stop_circle_outlined, size: 16, color: Colors.redAccent),
+                      label: const Text('إيقاف المعاينة', style: TextStyle(fontSize: 11.5, color: Colors.redAccent)),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  const Icon(Icons.volume_up_outlined, size: 17, color: Color(0xFFD4AF37)),
+                  const SizedBox(width: 6),
+                  Text('صوت الأذان (${(_adhanVolume * 100).round()}%)', style: TextStyle(color: _subTxt, fontSize: 12, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              Slider(
+                value: _adhanVolume,
+                min: 0.0,
+                max: 1.0,
+                divisions: 10,
+                activeColor: const Color(0xFFD4AF37),
+                onChanged: (v) {
+                  setState(() => _adhanVolume = v);
+                  _adhanPreviewPlayer.setVolume(v);
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                activeColor: const Color(0xFFD4AF37),
+                title: Text('الاهتزاز مع الأذان', style: TextStyle(color: _txt, fontSize: 12.5)),
+                value: _adhanVibrate,
+                onChanged: (v) => setState(() => _adhanVibrate = v),
+              ),
+              const SizedBox(height: 6),
               Text('مدة تشغيل الأذان:', style: TextStyle(color: _subTxt, fontSize: 12, fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
               Wrap(
@@ -1105,10 +1266,18 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                   ),
                   const SizedBox(width: 8),
                   OutlinedButton(
-                    onPressed: () => NativeBridgeService.instance.stopAdhanNow(),
+                    onPressed: () {
+                      _stopMuezzinPreview();
+                      NativeBridgeService.instance.stopAdhanNow();
+                    },
                     child: const Text('إيقاف'),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'ملاحظة: لأعلى دقة على هواتف سامسونج، يُنصح بضبط بطارية التطبيق على «غير مقيّد»، كما يمكنك إدارة وتنزيل أصوات المؤذنين من شاشة التنزيلات.',
+                style: TextStyle(color: _subTxt, fontSize: 10.5, height: 1.4),
               ),
             ],
           ],
@@ -1120,6 +1289,192 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
   // ═══════════════════════════════════════════════════════
   // 4. التقويم الهجري الأساسي (الشهر الهجري أولاً من 1 إلى 29/30 والميلادي تحته)
   // ═══════════════════════════════════════════════════════
+
+  Future<void> _stopMuezzinPreview() async {
+    try {
+      await _adhanPreviewPlayer.stop();
+    } catch (_) {}
+    if (mounted) setState(() => _previewingMuezzinId = '');
+  }
+
+  Future<void> _previewMuezzinVoice(String muezzinId) async {
+    await _stopMuezzinPreview();
+    if (muezzinId == 'default') return;
+    final m = kAdhanMuezzins.firstWhere((e) => e['id'] == muezzinId, orElse: () => kAdhanMuezzins.first);
+    final url = m['url'] ?? '';
+    if (url.isEmpty) return;
+    try {
+      setState(() => _previewingMuezzinId = muezzinId);
+      await _adhanPreviewPlayer.setVolume(_adhanVolume);
+      if (!kIsWeb) {
+        final dir = await getApplicationDocumentsDirectory();
+        final f = File('${dir.path}/adhan_$muezzinId.mp3');
+        if (await f.exists() && await f.length() > 2048) {
+          await _adhanPreviewPlayer.play(DeviceFileSource(f.path));
+          return;
+        }
+      }
+      await _adhanPreviewPlayer.play(UrlSource(url));
+    } catch (_) {
+      if (mounted) setState(() => _previewingMuezzinId = '');
+    }
+  }
+
+  void _openCountryPickerSheet(String currentCountry) {
+    final countries = PrayerTimesService.allCountries();
+    final ctrl = TextEditingController();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _card,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final q = ctrl.text.trim();
+          final list = q.isEmpty ? countries : countries.where((c) => c.contains(q)).toList();
+          return Directionality(
+            textDirection: TextDirection.rtl,
+            child: SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.72,
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  children: [
+                    Text('اختر الدولة', style: TextStyle(color: _txt, fontSize: 16, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: ctrl,
+                      style: TextStyle(color: _txt),
+                      decoration: InputDecoration(
+                        hintText: 'ابحث باسم الدولة...',
+                        hintStyle: TextStyle(color: _subTxt),
+                        prefixIcon: const Icon(Icons.search, color: Color(0xFFD4AF37)),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        isDense: true,
+                      ),
+                      onChanged: (_) => setS(() {}),
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: ListView.separated(
+                        itemCount: list.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (_, i) {
+                          final country = list[i];
+                          final sel = country == currentCountry;
+                          final count = PrayerTimesService.citiesForCountry(country).length;
+                          return ListTile(
+                            dense: true,
+                            leading: Icon(sel ? Icons.check_circle : Icons.public,
+                                color: sel ? const Color(0xFFD4AF37) : _subTxt, size: 20),
+                            title: Text(country, style: TextStyle(color: _txt, fontWeight: sel ? FontWeight.bold : FontWeight.normal)),
+                            trailing: Text('$count مدينة', style: TextStyle(color: _subTxt, fontSize: 11.5)),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              final cities = PrayerTimesService.citiesForCountry(country);
+                              if (cities.isNotEmpty) {
+                                final autoMethod = PrayerTimesService.defaultMethodForCountry(country);
+                                setState(() {
+                                  _cityId = cities.first.id;
+                                  _calcMethod = autoMethod;
+                                  _useGps = false;
+                                });
+                                _storage.savePrayerCityId(cities.first.id);
+                                _storage.savePrayerMethod(autoMethod);
+                                _storage.savePrayerGps(false);
+                                _syncWidgetSilently();
+                                if (cities.length > 1) {
+                                  Future.microtask(() {
+                                    if (mounted) _openCityPickerSheet(country);
+                                  });
+                                }
+                              }
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _openCityPickerSheet(String country) {
+    final cities = PrayerTimesService.citiesForCountry(country);
+    final ctrl = TextEditingController();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _card,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final q = ctrl.text.trim();
+          final list = q.isEmpty ? cities : cities.where((c) => c.name.contains(q)).toList();
+          return Directionality(
+            textDirection: TextDirection.rtl,
+            child: SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.68,
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  children: [
+                    Text('اختر المحافظة / المدينة — $country', style: TextStyle(color: _txt, fontSize: 15.5, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: ctrl,
+                      style: TextStyle(color: _txt),
+                      decoration: InputDecoration(
+                        hintText: 'ابحث باسم المحافظة أو المدينة...',
+                        hintStyle: TextStyle(color: _subTxt),
+                        prefixIcon: const Icon(Icons.search, color: Color(0xFFD4AF37)),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        isDense: true,
+                      ),
+                      onChanged: (_) => setS(() {}),
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: ListView.separated(
+                        itemCount: list.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (_, i) {
+                          final c = list[i];
+                          final sel = c.id == _cityId;
+                          return ListTile(
+                            dense: true,
+                            leading: Icon(sel ? Icons.check_circle : Icons.location_on_outlined,
+                                color: sel ? const Color(0xFFD4AF37) : _subTxt, size: 20),
+                            title: Text(c.name, style: TextStyle(color: _txt, fontWeight: sel ? FontWeight.bold : FontWeight.normal)),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              setState(() {
+                                _cityId = c.id;
+                                _useGps = false;
+                              });
+                              _storage.savePrayerCityId(c.id);
+                              _storage.savePrayerGps(false);
+                              _syncWidgetSilently();
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   void _shiftHijriMonth(int delta) {
     int m = _viewHijriMonth + delta;
     int y = _viewHijriYear;
@@ -1370,7 +1725,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     final now = DateTime.now();
     final hijri = HijriCalendarService.fromGregorian(now, dayOffset: _hijriOffset);
     final (lat, lng, tz, _) = _activeCoords();
-    final times = PrayerTimesService.calculate(date: now, lat: lat, lng: lng, tzOffsetHours: tz, method: _calcMethod);
+    final times = PrayerTimesService.calculate(date: now, lat: lat, lng: lng, tzOffsetHours: tz, method: _calcMethod, minuteOffsets: _prayerOffsets);
     final next = times.nextPrayer(now);
     final sampleAyah = kWidgetAyahs[now.hour % kWidgetAyahs.length];
 

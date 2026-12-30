@@ -256,6 +256,44 @@ jobs:
                   html = f.read()
               html = re.sub(r"<title>.*?</title>", "<title>مصحف العابد — إتقان للتقنية</title>", html, flags=re.S)
               html = html.replace('content="mushaf_alabad"', 'content="مصحف العابد"')
+              splash_style = '''<style id="alabad-splash-css">
+                html, body { margin: 0; padding: 0; background: #0B3B2E; }
+                #alabad-splash {
+                  position: fixed; inset: 0; z-index: 99999;
+                  display: flex; flex-direction: column; align-items: center; justify-content: center;
+                  background: radial-gradient(circle at 50% 35%, #125241 0%, #0B3B2E 75%);
+                  color: #E5C158; font-family: system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif;
+                  direction: rtl; text-align: center; transition: opacity 0.45s ease;
+                }
+                #alabad-splash.hide { opacity: 0; pointer-events: none; }
+                #alabad-splash img {
+                  width: 96px; height: 96px; border-radius: 22px;
+                  box-shadow: 0 12px 32px rgba(0,0,0,0.35); margin-bottom: 18px;
+                }
+                #alabad-splash h1 { margin: 0 0 6px; font-size: 24px; font-weight: 700; color: #F5E6B3; }
+                #alabad-splash p { margin: 0 0 22px; font-size: 13px; color: rgba(245,230,179,0.78); }
+                .alabad-spinner {
+                  width: 34px; height: 34px; border-radius: 50%;
+                  border: 3px solid rgba(229,193,88,0.22); border-top-color: #E5C158;
+                  animation: alabadSpin 0.85s linear infinite;
+                }
+                @keyframes alabadSpin { to { transform: rotate(360deg); } }
+              </style>'''
+              splash_html = '''<div id="alabad-splash">
+                <img src="icons/Icon-192.png" alt="مصحف العابد" />
+                <h1>مصحف العابد المخطوط</h1>
+                <p>إتقان للتقنية • جاري فتح المصحف...</p>
+                <div class="alabad-spinner"></div>
+              </div>
+              <script>
+                window.addEventListener('flutter-first-frame', function() {
+                  var el = document.getElementById('alabad-splash');
+                  if (el) { el.classList.add('hide'); setTimeout(function(){ el.remove(); }, 500); }
+                });
+              </script>'''
+              if "alabad-splash" not in html:
+                  html = html.replace("</head>", splash_style + "\n</head>", 1)
+                  html = html.replace("<body>", "<body>\n" + splash_html, 1)
               with open(idx, "w", encoding="utf-8") as f:
                   f.write(html)
           man = "web/manifest.json"

@@ -19,7 +19,7 @@ class CityLocation {
 
 /// قائمة شاملة لمحافظات اليمن + أبرز المدن العربية والإسلامية (تعمل 100% دون إنترنت)
 const List<CityLocation> kPresetCities = [
-  // اليمن
+  // اليمن (جميع المحافظات)
   CityLocation(id: 'sanaa', name: 'صنعاء', country: 'اليمن', lat: 15.3694, lng: 44.1910, tzOffset: 3.0),
   CityLocation(id: 'aden', name: 'عدن', country: 'اليمن', lat: 12.7855, lng: 45.0187, tzOffset: 3.0),
   CityLocation(id: 'taiz', name: 'تعز', country: 'اليمن', lat: 13.5795, lng: 44.0209, tzOffset: 3.0),
@@ -27,6 +27,7 @@ const List<CityLocation> kPresetCities = [
   CityLocation(id: 'hodeidah', name: 'الحديدة', country: 'اليمن', lat: 14.7978, lng: 42.9545, tzOffset: 3.0),
   CityLocation(id: 'dhamar', name: 'ذمار', country: 'اليمن', lat: 14.5426, lng: 44.4051, tzOffset: 3.0),
   CityLocation(id: 'mukalla', name: 'المكلا (حضرموت)', country: 'اليمن', lat: 14.5425, lng: 49.1242, tzOffset: 3.0),
+  CityLocation(id: 'seiyun', name: 'سيئون (حضرموت)', country: 'اليمن', lat: 15.9432, lng: 48.7873, tzOffset: 3.0),
   CityLocation(id: 'marib', name: 'مأرب', country: 'اليمن', lat: 15.4620, lng: 45.3258, tzOffset: 3.0),
   CityLocation(id: 'saada', name: 'صعدة', country: 'اليمن', lat: 16.9402, lng: 43.7639, tzOffset: 3.0),
   CityLocation(id: 'hajjah', name: 'حجة', country: 'اليمن', lat: 15.6943, lng: 43.6058, tzOffset: 3.0),
@@ -39,28 +40,92 @@ const List<CityLocation> kPresetCities = [
   CityLocation(id: 'abyan', name: 'زنجبار (أبين)', country: 'اليمن', lat: 13.1287, lng: 45.3807, tzOffset: 3.0),
   CityLocation(id: 'mahwit', name: 'المحويت', country: 'اليمن', lat: 15.4701, lng: 43.5448, tzOffset: 3.0),
   CityLocation(id: 'raymah', name: 'ريمة', country: 'اليمن', lat: 14.6800, lng: 43.7100, tzOffset: 3.0),
-  CityLocation(id: 'socotra', name: 'سقطرى', country: 'اليمن', lat: 12.6488, lng: 54.0189, tzOffset: 3.0),
-  // السعودية والخليج
+  CityLocation(id: 'jawf', name: 'الحزم (الجوف)', country: 'اليمن', lat: 16.1641, lng: 44.7769, tzOffset: 3.0),
+  CityLocation(id: 'socotra', name: 'حديبو (سقطرى)', country: 'اليمن', lat: 12.6488, lng: 54.0189, tzOffset: 3.0),
+  // السعودية
   CityLocation(id: 'makkah', name: 'مكة المكرمة', country: 'السعودية', lat: 21.4225, lng: 39.8262, tzOffset: 3.0),
   CityLocation(id: 'madinah', name: 'المدينة المنورة', country: 'السعودية', lat: 24.4672, lng: 39.6112, tzOffset: 3.0),
   CityLocation(id: 'riyadh', name: 'الرياض', country: 'السعودية', lat: 24.7136, lng: 46.6753, tzOffset: 3.0),
   CityLocation(id: 'jeddah', name: 'جدة', country: 'السعودية', lat: 21.4858, lng: 39.1925, tzOffset: 3.0),
-  CityLocation(id: 'muscat', name: 'مسقط', country: 'عُمان', lat: 23.5880, lng: 58.3829, tzOffset: 4.0),
+  CityLocation(id: 'dammam', name: 'الدمام', country: 'السعودية', lat: 26.4207, lng: 50.0888, tzOffset: 3.0),
+  CityLocation(id: 'abha', name: 'أبها (عسير)', country: 'السعودية', lat: 18.2164, lng: 42.5053, tzOffset: 3.0),
+  CityLocation(id: 'tabuk', name: 'تبوك', country: 'السعودية', lat: 28.3838, lng: 36.5550, tzOffset: 3.0),
+  CityLocation(id: 'qassim', name: 'بريدة (القصيم)', country: 'السعودية', lat: 26.3260, lng: 43.9750, tzOffset: 3.0),
+  CityLocation(id: 'jazan', name: 'جازان', country: 'السعودية', lat: 16.8892, lng: 42.5511, tzOffset: 3.0),
+  CityLocation(id: 'najran', name: 'نجران', country: 'السعودية', lat: 17.4933, lng: 44.1277, tzOffset: 3.0),
+  // الإمارات
+  CityLocation(id: 'abudhabi', name: 'أبوظبي', country: 'الإمارات', lat: 24.4539, lng: 54.3773, tzOffset: 4.0),
   CityLocation(id: 'dubai', name: 'دبي', country: 'الإمارات', lat: 25.2048, lng: 55.2708, tzOffset: 4.0),
+  CityLocation(id: 'sharjah', name: 'الشارقة', country: 'الإمارات', lat: 25.3463, lng: 55.4209, tzOffset: 4.0),
+  CityLocation(id: 'alain', name: 'العين', country: 'الإمارات', lat: 24.2075, lng: 55.7447, tzOffset: 4.0),
+  // عُمان
+  CityLocation(id: 'muscat', name: 'مسقط', country: 'عُمان', lat: 23.5880, lng: 58.3829, tzOffset: 4.0),
+  CityLocation(id: 'salalah', name: 'صلالة (ظفار)', country: 'عُمان', lat: 17.0151, lng: 54.0924, tzOffset: 4.0),
+  CityLocation(id: 'sohar', name: 'صحار', country: 'عُمان', lat: 24.3643, lng: 56.7468, tzOffset: 4.0),
+  // قطر والبحرين والكويت
   CityLocation(id: 'doha', name: 'الدوحة', country: 'قطر', lat: 25.2854, lng: 51.5310, tzOffset: 3.0),
-  CityLocation(id: 'kuwait', name: 'الكويت', country: 'الكويت', lat: 29.3759, lng: 47.9774, tzOffset: 3.0),
+  CityLocation(id: 'alwakrah', name: 'الوكرة', country: 'قطر', lat: 25.1715, lng: 51.6034, tzOffset: 3.0),
+  CityLocation(id: 'kuwait', name: 'مدينة الكويت', country: 'الكويت', lat: 29.3759, lng: 47.9774, tzOffset: 3.0),
+  CityLocation(id: 'jahra', name: 'الجهراء', country: 'الكويت', lat: 29.3375, lng: 47.6581, tzOffset: 3.0),
   CityLocation(id: 'manama', name: 'المنامة', country: 'البحرين', lat: 26.2285, lng: 50.5860, tzOffset: 3.0),
-  // الشام ومصر والمغرب العربي
+  CityLocation(id: 'muharraq', name: 'المحرق', country: 'البحرين', lat: 26.2572, lng: 50.6119, tzOffset: 3.0),
+  // مصر
   CityLocation(id: 'cairo', name: 'القاهرة', country: 'مصر', lat: 30.0444, lng: 31.2357, tzOffset: 2.0),
+  CityLocation(id: 'alexandria', name: 'الإسكندرية', country: 'مصر', lat: 31.2001, lng: 29.9187, tzOffset: 2.0),
+  CityLocation(id: 'giza', name: 'الجيزة', country: 'مصر', lat: 30.0131, lng: 31.2089, tzOffset: 2.0),
+  CityLocation(id: 'mansoura', name: 'المنصورة', country: 'مصر', lat: 31.0409, lng: 31.3785, tzOffset: 2.0),
+  CityLocation(id: 'aswan', name: 'أسوان', country: 'مصر', lat: 24.0889, lng: 32.8998, tzOffset: 2.0),
+  // الأردن وفلسطين
   CityLocation(id: 'amman', name: 'عمّان', country: 'الأردن', lat: 31.9454, lng: 35.9284, tzOffset: 3.0),
+  CityLocation(id: 'irbid', name: 'إربد', country: 'الأردن', lat: 32.5568, lng: 35.8469, tzOffset: 3.0),
+  CityLocation(id: 'aqaba', name: 'العقبة', country: 'الأردن', lat: 29.5321, lng: 35.0063, tzOffset: 3.0),
   CityLocation(id: 'jerusalem', name: 'القدس', country: 'فلسطين', lat: 31.7683, lng: 35.2137, tzOffset: 2.0),
+  CityLocation(id: 'gaza', name: 'غزة', country: 'فلسطين', lat: 31.5017, lng: 34.4668, tzOffset: 2.0),
+  CityLocation(id: 'hebron', name: 'الخليل', country: 'فلسطين', lat: 31.5326, lng: 35.0998, tzOffset: 2.0),
+  CityLocation(id: 'nablus', name: 'نابلس', country: 'فلسطين', lat: 32.2211, lng: 35.2544, tzOffset: 2.0),
+  // سوريا ولبنان والعراق
   CityLocation(id: 'damascus', name: 'دمشق', country: 'سوريا', lat: 33.5138, lng: 36.2765, tzOffset: 3.0),
+  CityLocation(id: 'aleppo', name: 'حلب', country: 'سوريا', lat: 36.2021, lng: 37.1343, tzOffset: 3.0),
+  CityLocation(id: 'homs', name: 'حمص', country: 'سوريا', lat: 34.7324, lng: 36.7137, tzOffset: 3.0),
+  CityLocation(id: 'beirut', name: 'بيروت', country: 'لبنان', lat: 33.8938, lng: 35.5018, tzOffset: 2.0),
+  CityLocation(id: 'tripoli_lb', name: 'طرابلس', country: 'لبنان', lat: 34.4367, lng: 35.8497, tzOffset: 2.0),
   CityLocation(id: 'baghdad', name: 'بغداد', country: 'العراق', lat: 33.3152, lng: 44.3661, tzOffset: 3.0),
+  CityLocation(id: 'basra', name: 'البصرة', country: 'العراق', lat: 30.5085, lng: 47.7804, tzOffset: 3.0),
+  CityLocation(id: 'mosul', name: 'الموصل', country: 'العراق', lat: 36.3489, lng: 43.1577, tzOffset: 3.0),
+  CityLocation(id: 'erbil', name: 'أربيل', country: 'العراق', lat: 36.1911, lng: 44.0092, tzOffset: 3.0),
+  // السودان وليبيا وتونس والجزائر والمغرب وموريتانيا والصومال وجيبوتي وجزر القمر
   CityLocation(id: 'khartoum', name: 'الخرطوم', country: 'السودان', lat: 15.5007, lng: 32.5599, tzOffset: 2.0),
+  CityLocation(id: 'portsudan', name: 'بورتسودان', country: 'السودان', lat: 19.6158, lng: 37.2164, tzOffset: 2.0),
+  CityLocation(id: 'tripoli_ly', name: 'طرابلس', country: 'ليبيا', lat: 32.8872, lng: 13.1913, tzOffset: 2.0),
+  CityLocation(id: 'benghazi', name: 'بنغازي', country: 'ليبيا', lat: 32.1194, lng: 20.0868, tzOffset: 2.0),
+  CityLocation(id: 'tunis', name: 'تونس العاصمة', country: 'تونس', lat: 36.8065, lng: 10.1815, tzOffset: 1.0),
+  CityLocation(id: 'sfax', name: 'صفاقس', country: 'تونس', lat: 34.7406, lng: 10.7603, tzOffset: 1.0),
+  CityLocation(id: 'algiers', name: 'الجزائر العاصمة', country: 'الجزائر', lat: 36.7538, lng: 3.0588, tzOffset: 1.0),
+  CityLocation(id: 'oran', name: 'وهران', country: 'الجزائر', lat: 35.6969, lng: -0.6331, tzOffset: 1.0),
+  CityLocation(id: 'constantine', name: 'قسنطينة', country: 'الجزائر', lat: 36.3650, lng: 6.6147, tzOffset: 1.0),
   CityLocation(id: 'rabat', name: 'الرباط', country: 'المغرب', lat: 34.0209, lng: -6.8416, tzOffset: 1.0),
-  CityLocation(id: 'algiers', name: 'الجزائر', country: 'الجزائر', lat: 36.7538, lng: 3.0588, tzOffset: 1.0),
-  CityLocation(id: 'tunis', name: 'تونس', country: 'تونس', lat: 36.8065, lng: 10.1815, tzOffset: 1.0),
+  CityLocation(id: 'casablanca', name: 'الدار البيضاء', country: 'المغرب', lat: 33.5731, lng: -7.5898, tzOffset: 1.0),
+  CityLocation(id: 'fes', name: 'فاس', country: 'المغرب', lat: 34.0181, lng: -5.0078, tzOffset: 1.0),
+  CityLocation(id: 'marrakesh', name: 'مراكش', country: 'المغرب', lat: 31.6295, lng: -7.9811, tzOffset: 1.0),
+  CityLocation(id: 'nouakchott', name: 'نواكشوط', country: 'موريتانيا', lat: 18.0735, lng: -15.9582, tzOffset: 0.0),
+  CityLocation(id: 'mogadishu', name: 'مقديشو', country: 'الصومال', lat: 2.0469, lng: 45.3182, tzOffset: 3.0),
+  CityLocation(id: 'djibouti', name: 'جيبوتي', country: 'جيبوتي', lat: 11.5721, lng: 43.1456, tzOffset: 3.0),
+  CityLocation(id: 'moroni', name: 'موروني', country: 'جزر القمر', lat: -11.7172, lng: 43.2473, tzOffset: 3.0),
+  // دول إسلامية وعالمية كبرى
   CityLocation(id: 'istanbul', name: 'إسطنبول', country: 'تركيا', lat: 41.0082, lng: 28.9784, tzOffset: 3.0),
+  CityLocation(id: 'ankara', name: 'أنقرة', country: 'تركيا', lat: 39.9334, lng: 32.8597, tzOffset: 3.0),
+  CityLocation(id: 'jakarta', name: 'جاكرتا', country: 'إندونيسيا', lat: -6.2088, lng: 106.8456, tzOffset: 7.0),
+  CityLocation(id: 'kualalumpur', name: 'كوالالمبور', country: 'ماليزيا', lat: 3.1390, lng: 101.6869, tzOffset: 8.0),
+  CityLocation(id: 'islamabad', name: 'إسلام آباد', country: 'باكستان', lat: 33.6844, lng: 73.0479, tzOffset: 5.0),
+  CityLocation(id: 'karachi', name: 'كراتشي', country: 'باكستان', lat: 24.8607, lng: 67.0011, tzOffset: 5.0),
+  CityLocation(id: 'delhi', name: 'نيودلهي', country: 'الهند', lat: 28.6139, lng: 77.2090, tzOffset: 5.5),
+  CityLocation(id: 'london', name: 'لندن', country: 'بريطانيا', lat: 51.5074, lng: -0.1278, tzOffset: 0.0),
+  CityLocation(id: 'paris', name: 'باريس', country: 'فرنسا', lat: 48.8566, lng: 2.3522, tzOffset: 1.0),
+  CityLocation(id: 'berlin', name: 'برلين', country: 'ألمانيا', lat: 52.5200, lng: 13.4050, tzOffset: 1.0),
+  CityLocation(id: 'newyork', name: 'نيويورك', country: 'الولايات المتحدة', lat: 40.7128, lng: -74.0060, tzOffset: -5.0),
+  CityLocation(id: 'dearborn', name: 'ديربورن (ميشيغان)', country: 'الولايات المتحدة', lat: 42.3223, lng: -83.1763, tzOffset: -5.0),
+  CityLocation(id: 'toronto', name: 'تورونتو', country: 'كندا', lat: 43.6532, lng: -79.3832, tzOffset: -5.0),
+  CityLocation(id: 'sydney', name: 'سيدني', country: 'أستراليا', lat: -33.8688, lng: 151.2093, tzOffset: 10.0),
 ];
 
 class PrayerDayTimes {
@@ -114,7 +179,46 @@ class PrayerTimesService {
     'mwl': 'رابطة العالم الإسلامي',
     'egypt': 'الهيئة المصرية العامة',
     'karachi': 'جامعة كراتشي',
+    'isna': 'أمريكا الشمالية (ISNA)',
   };
+
+
+  static List<String> allCountries() {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final c in kPresetCities) {
+      if (seen.add(c.country)) out.add(c.country);
+    }
+    return out;
+  }
+
+  static List<CityLocation> citiesForCountry(String country) =>
+      kPresetCities.where((c) => c.country == country).toList();
+
+  static String defaultMethodForCountry(String country) {
+    switch (country) {
+      case 'اليمن':
+      case 'السعودية':
+      case 'الإمارات':
+      case 'عُمان':
+      case 'قطر':
+      case 'الكويت':
+      case 'البحرين':
+        return 'umm_al_qura';
+      case 'مصر':
+      case 'السودان':
+      case 'ليبيا':
+        return 'egypt';
+      case 'باكستان':
+      case 'الهند':
+        return 'karachi';
+      case 'الولايات المتحدة':
+      case 'كندا':
+        return 'isna';
+      default:
+        return 'mwl';
+    }
+  }
 
   static CityLocation findCity(String id) {
     for (final c in kPresetCities) {
@@ -143,6 +247,7 @@ class PrayerTimesService {
     required double lng,
     double? tzOffsetHours,
     String method = 'umm_al_qura',
+    Map<String, int>? minuteOffsets,
   }) {
     final tz = tzOffsetHours ?? (date.timeZoneOffset.inMinutes / 60.0);
     final jd = _julianDate(date.year, date.month, date.day) - lng / (15.0 * 24.0);
@@ -165,6 +270,11 @@ class PrayerTimesService {
       case 'karachi':
         fajrAngle = 18.0;
         ishaAngle = 18.0;
+        ishaIntervalMins = 0.0;
+        break;
+      case 'isna':
+        fajrAngle = 15.0;
+        ishaAngle = 15.0;
         ishaIntervalMins = 0.0;
         break;
       case 'umm_al_qura':
@@ -194,13 +304,18 @@ class PrayerTimesService {
       return DateTime(date.year, date.month, date.day, hh, mm);
     }
 
+    DateTime applyOff(DateTime dt, String key) {
+      final off = (minuteOffsets?[key] ?? 0).clamp(-15, 15);
+      return off == 0 ? dt : dt.add(Duration(minutes: off));
+    }
+
     return PrayerDayTimes(
-      fajr: toDt(fajrH),
+      fajr: applyOff(toDt(fajrH), 'fajr'),
       sunrise: toDt(sunriseH),
-      dhuhr: toDt(dhuhrH + (2.0 / 60.0)), // احتياط دقيقتين للزوال
-      asr: toDt(asrH),
-      maghrib: toDt(maghribH),
-      isha: toDt(ishaH),
+      dhuhr: applyOff(toDt(dhuhrH + (2.0 / 60.0)), 'dhuhr'), // احتياط دقيقتين للزوال
+      asr: applyOff(toDt(asrH), 'asr'),
+      maghrib: applyOff(toDt(maghribH), 'maghrib'),
+      isha: applyOff(toDt(ishaH), 'isha'),
     );
   }
 
@@ -281,3 +396,12 @@ class PrayerTimesService {
     return _sunAngleTime(jd, lat, angle, ccw: false);
   }
 }
+
+const List<Map<String, String>> kAdhanMuezzins = [
+  {'id': 'default', 'name': 'تكبير خفيف مدمج (دون تحميل)', 'url': ''},
+  {'id': 'makkah', 'name': 'أذان المسجد الحرام — مكة المكرمة', 'url': 'https://cdn.aladhan.com/audio/adhans/a1.mp3'},
+  {'id': 'madinah', 'name': 'أذان المسجد النبوي — المدينة المنورة', 'url': 'https://cdn.aladhan.com/audio/adhans/a2.mp3'},
+  {'id': 'mishary', 'name': 'مشاري راشد العفاسي', 'url': 'https://cdn.aladhan.com/audio/adhans/a4.mp3'},
+  {'id': 'abdulbasit', 'name': 'عبد الباسط عبد الصمد', 'url': 'https://cdn.aladhan.com/audio/adhans/a7.mp3'},
+  {'id': 'mansour', 'name': 'منصور الزهراني', 'url': 'https://cdn.aladhan.com/audio/adhans/a9.mp3'},
+];

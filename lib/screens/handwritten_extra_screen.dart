@@ -240,7 +240,10 @@ class _HandwrittenExtraScreenState extends State<HandwrittenExtraScreen> {
               if (widget.fileNames.length == 1) return buildTile(widget.fileNames.first);
               return PageView.builder(
                 itemCount: widget.fileNames.length,
-                onPageChanged: (idx) => setState(() => _currentIndex = idx),
+                onPageChanged: (idx) {
+                  setState(() => _currentIndex = idx);
+                  precacheExtraPages(context, widget.fileNames, idx);
+                },
                 itemBuilder: (_, i) => buildTile(widget.fileNames[i]),
               );
             },
@@ -248,6 +251,65 @@ class _HandwrittenExtraScreenState extends State<HandwrittenExtraScreen> {
         ),
       ),
     );
+  }
+}
+
+
+final Map<String, ImageProvider> _kExtraProviderCache = {};
+final Map<String, Future<ImageProvider?>> _kExtraFutureCache = {};
+
+Future<ImageProvider?> _resolveExtraImageCached(String fileName) {
+  final cached = _kExtraProviderCache[fileName];
+  if (cached != null) return Future.value(cached);
+  return _kExtraFutureCache.putIfAbsent(fileName, () async {
+    const cdnBase = 'https://cdn.jsdelivr.net/gh/itqan-tech-app/mushaf-alabad@main/assets/extras';
+    const rawBase = 'https://raw.githubusercontent.com/itqan-tech-app/mushaf-alabad/main/assets/extras';
+    if (kIsWeb) {
+      final p = NetworkImage('$cdnBase/$fileName');
+      _kExtraProviderCache[fileName] = p;
+      return p;
+    }
+    final assetPath = 'assets/extras/$fileName';
+    try {
+      await rootBundle.load(assetPath);
+      final p = AssetImage(assetPath);
+      _kExtraProviderCache[fileName] = p;
+      return p;
+    } catch (_) {}
+
+    final dir = await getApplicationDocumentsDirectory();
+    final cacheDir = Directory('${dir.path}/extras_cache');
+    if (!await cacheDir.exists()) await cacheDir.create(recursive: true);
+    final f = File('${cacheDir.path}/$fileName');
+    if (await f.exists()) {
+      final p = FileImage(f);
+      _kExtraProviderCache[fileName] = p;
+      return p;
+    }
+    for (final base in [cdnBase, rawBase]) {
+      try {
+        final resp = await http.get(Uri.parse('$base/$fileName')).timeout(const Duration(seconds: 20));
+        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+          await f.writeAsBytes(resp.bodyBytes);
+          final p = FileImage(f);
+          _kExtraProviderCache[fileName] = p;
+          return p;
+        }
+      } catch (_) {}
+    }
+    _kExtraFutureCache.remove(fileName);
+    return null;
+  });
+}
+
+void precacheExtraPages(BuildContext context, List<String> fileNames, int centerIdx) {
+  for (final idx in [centerIdx, centerIdx + 1, centerIdx - 1]) {
+    if (idx < 0 || idx >= fileNames.length) continue;
+    _resolveExtraImageCached(fileNames[idx]).then((prov) {
+      if (prov != null && context.mounted) {
+        precacheImage(prov, context).catchError((_) {});
+      }
+    });
   }
 }
 
@@ -303,7 +365,7 @@ class _ExtraPageTileState extends State<_ExtraPageTile> {
   Widget build(BuildContext context) {
     return FutureBuilder<ImageProvider?>(
       key: ValueKey('${widget.fileName}_$_retryTick'),
-      future: _resolve(),
+      future: _resolveExtraImageCached(widget.fileName),
       builder: (_, snap) {
         if (snap.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator(color: Color(0xFF0B3B2E)));
@@ -323,7 +385,11 @@ class _ExtraPageTileState extends State<_ExtraPageTile> {
                   ),
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
-                    onPressed: () => setState(() => _retryTick++),
+                    onPressed: () {
+                      _kExtraFutureCache.remove(widget.fileName);
+                      _kExtraProviderCache.remove(widget.fileName);
+                      setState(() => _retryTick++);
+                    },
                     icon: const Icon(Icons.refresh, size: 18),
                     label: const Text('إعادة المحاولة'),
                   ),
@@ -419,7 +485,7 @@ class _HandwrittenExtraPageCardState extends State<HandwrittenExtraPageCard> {
       onTap: widget.onTap,
       child: FutureBuilder<ImageProvider?>(
         key: ValueKey('appendix_${widget.fileName}_$_retryTick'),
-        future: _resolve(),
+        future: _resolveExtraImageCached(widget.fileName),
         builder: (_, snap) {
           if (snap.connectionState == ConnectionState.waiting) {
             return SizedBox(
@@ -442,7 +508,11 @@ class _HandwrittenExtraPageCardState extends State<HandwrittenExtraPageCard> {
                     const Text('تعذر تحميل صفحة الملحق — تأكد من الاتصال ثم أعد المحاولة', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 13)),
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
-                      onPressed: () => setState(() => _retryTick++),
+                      onPressed: () {
+                      _kExtraFutureCache.remove(widget.fileName);
+                      _kExtraProviderCache.remove(widget.fileName);
+                      setState(() => _retryTick++);
+                    },
                       icon: const Icon(Icons.refresh, size: 18),
                       label: const Text('إعادة المحاولة'),
                     ),

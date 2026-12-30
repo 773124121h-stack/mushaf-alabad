@@ -647,4 +647,70 @@ class StorageService {
     await p.setBool(_kBackgroundAudioEnabled, false);
     await p.setBool(_kKhatmahTrackerEnabled, false);
   }
+
+  static const _kAdhanVolume = 'adhan_volume_v1';
+  static const _kAdhanVibrate = 'adhan_vibrate_v1';
+  static const _kPrayerOffsets = 'prayer_offsets_v1';
+  static const _kAutoNightSunset = 'opt_auto_night_sunset';
+  static const _kContextHints = 'opt_contextual_suggestions';
+  static const _kAutoBrightness = 'opt_auto_brightness';
+  static const _kHifzReviewDates = 'hifz_review_dates_v1';
+
+  Future<double> getAdhanVolume() async => (await SharedPreferences.getInstance()).getDouble(_kAdhanVolume) ?? 0.85;
+  Future<void> saveAdhanVolume(double v) async => (await SharedPreferences.getInstance()).setDouble(_kAdhanVolume, v.clamp(0.0, 1.0));
+
+  Future<bool> getAdhanVibrate() async => (await SharedPreferences.getInstance()).getBool(_kAdhanVibrate) ?? true;
+  Future<void> saveAdhanVibrate(bool v) async => (await SharedPreferences.getInstance()).setBool(_kAdhanVibrate, v);
+
+  Future<Map<String, int>> getPrayerOffsets() async {
+    final raw = (await SharedPreferences.getInstance()).getString(_kPrayerOffsets);
+    if (raw == null || raw.isEmpty) return {'fajr': 0, 'dhuhr': 0, 'asr': 0, 'maghrib': 0, 'isha': 0};
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      return {
+        'fajr': ((m['fajr'] as num?)?.toInt() ?? 0).clamp(-15, 15),
+        'dhuhr': ((m['dhuhr'] as num?)?.toInt() ?? 0).clamp(-15, 15),
+        'asr': ((m['asr'] as num?)?.toInt() ?? 0).clamp(-15, 15),
+        'maghrib': ((m['maghrib'] as num?)?.toInt() ?? 0).clamp(-15, 15),
+        'isha': ((m['isha'] as num?)?.toInt() ?? 0).clamp(-15, 15),
+      };
+    } catch (_) {
+      return {'fajr': 0, 'dhuhr': 0, 'asr': 0, 'maghrib': 0, 'isha': 0};
+    }
+  }
+
+  Future<void> savePrayerOffsets(Map<String, int> offsets) async =>
+      (await SharedPreferences.getInstance()).setString(_kPrayerOffsets, jsonEncode(offsets));
+
+  Future<bool> getAutoNightBySunset() async => (await SharedPreferences.getInstance()).getBool(_kAutoNightSunset) ?? false;
+  Future<void> saveAutoNightBySunset(bool v) async => (await SharedPreferences.getInstance()).setBool(_kAutoNightSunset, v);
+
+  Future<bool> getContextualSuggestionsEnabled() async => (await SharedPreferences.getInstance()).getBool(_kContextHints) ?? false;
+  Future<void> saveContextualSuggestionsEnabled(bool v) async => (await SharedPreferences.getInstance()).setBool(_kContextHints, v);
+
+  Future<bool> getAutoBrightnessEnabled() async => (await SharedPreferences.getInstance()).getBool(_kAutoBrightness) ?? false;
+  Future<void> saveAutoBrightnessEnabled(bool v) async => (await SharedPreferences.getInstance()).setBool(_kAutoBrightness, v);
+
+  Future<Map<int, String>> getHifzReviewDates() async {
+    final raw = (await SharedPreferences.getInstance()).getString(_kHifzReviewDates);
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      final out = <int, String>{};
+      m.forEach((k, v) {
+        final sNum = int.tryParse(k);
+        if (sNum != null && v is String) out[sNum] = v;
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> saveHifzReviewDates(Map<int, String> dates) async {
+    final enc = <String, String>{};
+    dates.forEach((k, v) => enc['$k'] = v);
+    await (await SharedPreferences.getInstance()).setString(_kHifzReviewDates, jsonEncode(enc));
+  }
+
 }

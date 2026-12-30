@@ -564,20 +564,96 @@ class QuranDataService {
     if (exact.isNotEmpty) return exact;
 
     final words = q.split(' ').where((w) => w.length >= 2).toList();
-    if (words.length < 2) return exact;
-    final scored = <MapEntry<int, AyahItem>>[];
-    final minMatch = words.length == 2 ? 2 : (words.length * 0.65).ceil();
-    for (final item in _allAyahs) {
-      int hits = 0;
-      for (final w in words) {
-        if (item.clean.contains(w)) hits++;
+    if (words.length >= 2) {
+      final scored = <MapEntry<int, AyahItem>>[];
+      final minMatch = words.length == 2 ? 2 : (words.length * 0.65).ceil();
+      for (final item in _allAyahs) {
+        int hits = 0;
+        for (final w in words) {
+          final stem = _lightArabicStem(w);
+          if (item.clean.contains(w) || (stem.length >= 3 && item.clean.contains(stem))) hits++;
+        }
+        if (hits >= minMatch) {
+          scored.add(MapEntry(hits, item));
+        }
       }
-      if (hits >= minMatch) {
-        scored.add(MapEntry(hits, item));
+      if (scored.isNotEmpty) {
+        scored.sort((a, b) => b.key.compareTo(a.key));
+        return scored.take(limit).map((e) => e.value).toList();
       }
     }
-    scored.sort((a, b) => b.key.compareTo(a.key));
-    return scored.take(limit).map((e) => e.value).toList();
+
+    // بحث ذكي متسامح مع الأخطاء الإملائية (100% أوفلاين)
+    final fuzzyTargets = words.isNotEmpty ? words : [q];
+    final fuzzyScored = <MapEntry<int, AyahItem>>[];
+    for (final item in _allAyahs) {
+      final ayahWords = item.clean.split(' ');
+      int score = 0;
+      for (final tw in fuzzyTargets) {
+        final stem = _lightArabicStem(tw);
+        if (item.clean.contains(tw)) {
+          score += 3;
+          continue;
+        }
+        if (stem.length >= 3 && item.clean.contains(stem)) {
+          score += 2;
+          continue;
+        }
+        if (tw.length >= 4) {
+          for (final aw in ayahWords) {
+            if ((aw.length - tw.length).abs() <= 1 && _withinEditDistance1(tw, aw)) {
+              score += 2;
+              break;
+            }
+          }
+        }
+      }
+      if (score >= (fuzzyTargets.length * 2)) {
+        fuzzyScored.add(MapEntry(score, item));
+      }
+    }
+    fuzzyScored.sort((a, b) => b.key.compareTo(a.key));
+    return fuzzyScored.take(limit).map((e) => e.value).toList();
+  }
+
+  String _lightArabicStem(String w) {
+    var s = w;
+    for (final p in const ['وال', 'فال', 'بال', 'كال', 'لل', 'ال']) {
+      if (s.startsWith(p) && s.length - p.length >= 3) {
+        s = s.substring(p.length);
+        break;
+      }
+    }
+    if (s.length >= 4 && (s.startsWith('و') || s.startsWith('ف') || s.startsWith('ب') || s.startsWith('ل'))) {
+      s = s.substring(1);
+    }
+    return s;
+  }
+
+  bool _withinEditDistance1(String a, String b) {
+    final la = a.length;
+    final lb = b.length;
+    if ((la - lb).abs() > 1) return false;
+    int i = 0, j = 0, diffs = 0;
+    while (i < la && j < lb) {
+      if (a.codeUnitAt(i) == b.codeUnitAt(j)) {
+        i++;
+        j++;
+      } else {
+        diffs++;
+        if (diffs > 1) return false;
+        if (la > lb) {
+          i++;
+        } else if (lb > la) {
+          j++;
+        } else {
+          i++;
+          j++;
+        }
+      }
+    }
+    if (i < la || j < lb) diffs++;
+    return diffs <= 1;
   }
 
   /// حساب عدد مرات تكرار الكلمة أو الجملة في كامل المصحف (6236 آية) وعدد الآيات التي وردت فيها

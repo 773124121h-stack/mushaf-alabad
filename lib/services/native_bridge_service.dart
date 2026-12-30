@@ -19,12 +19,14 @@ class NativeBridgeService {
   final StreamController<int> _openPageCtrl = StreamController<int>.broadcast();
   final StreamController<String> _compassAccuracyCtrl = StreamController<String>.broadcast();
   final StreamController<String> _shortcutCtrl = StreamController<String>.broadcast();
+  final StreamController<String> _bgAudioActionCtrl = StreamController<String>.broadcast();
 
   Stream<String> get volumeKeyStream => _volumeKeyCtrl.stream;
   Stream<double> get compassHeadingStream => _compassCtrl.stream;
   Stream<int> get openPageStream => _openPageCtrl.stream;
   Stream<String> get compassAccuracyStream => _compassAccuracyCtrl.stream;
   Stream<String> get shortcutStream => _shortcutCtrl.stream;
+  Stream<String> get bgAudioActionStream => _bgAudioActionCtrl.stream;
 
   Future<dynamic> _handleNativeCall(MethodCall call) async {
     switch (call.method) {
@@ -206,6 +208,8 @@ class NativeBridgeService {
     required List<Map<String, dynamic>> prayers,
     required int durationSec,
     required String audioPath,
+    double volume = 0.85,
+    bool vibrate = true,
   }) async {
     if (kIsWeb) return false;
     try {
@@ -214,6 +218,8 @@ class NativeBridgeService {
         'prayers': prayers,
         'durationSec': durationSec,
         'audioPath': audioPath,
+        'volume': volume.clamp(0.0, 1.0),
+        'vibrate': vibrate,
       });
       return ok ?? false;
     } catch (_) {
@@ -232,6 +238,7 @@ class NativeBridgeService {
     required bool show,
     required String title,
     required String subtitle,
+    bool isPlaying = true,
   }) async {
     if (kIsWeb) return;
     try {
@@ -239,7 +246,15 @@ class NativeBridgeService {
         'show': show,
         'title': title,
         'subtitle': subtitle,
+        'isPlaying': isPlaying,
       });
+    } catch (_) {}
+  }
+
+  Future<void> setAutoBrightnessEnabled(bool enabled) async {
+    if (kIsWeb) return;
+    try {
+      await _nativeChannel.invokeMethod('setAutoBrightnessEnabled', {'enabled': enabled});
     } catch (_) {}
   }
 }
