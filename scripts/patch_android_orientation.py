@@ -251,6 +251,17 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
                     AdhanAlarmReceiver.stopActivePlayback(this)
                     result.success(true)
                 }}
+                "scheduleDailyReminders" -> {{
+                    val reminders = call.argument<List<Map<String, Any>>>("reminders") ?: emptyList()
+                    if (reminders.isNotEmpty() && Build.VERSION.SDK_INT >= 33) {{
+                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                            != PackageManager.PERMISSION_GRANTED) {{
+                            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
+                        }}
+                    }}
+                    DailyRemindersReceiver.scheduleAll(this, reminders)
+                    result.success(true)
+                }}
                 "setBackgroundAudioNotification" -> {{
                     val show = call.argument<Boolean>("show") ?: false
                     val title = call.argument<String>("title") ?: "مصحف العابد"
@@ -1455,6 +1466,164 @@ class AdhanAlarmReceiver : BroadcastReceiver() {{
 }}
 """
 
+daily_reminders_kt = f"""package {pkg_name}
+
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Calendar
+
+class DailyRemindersReceiver : BroadcastReceiver() {{
+    companion object {{
+        const val ACTION_DAILY_REMINDER = "com.alabad.mushaf.ACTION_DAILY_REMINDER"
+        private const val CH_ID = "mushaf_daily_reminders"
+
+        fun scheduleAll(context: Context, reminders: List<Map<String, Any>>) {{
+            val prefs = context.getSharedPreferences("mushaf_daily_reminders_prefs", Context.MODE_PRIVATE)
+            val arr = JSONArray()
+            for (r in reminders) {{
+                val o = JSONObject()
+                o.put("id", (r["id"] as? Number)?.toInt() ?: 0)
+                o.put("title", (r["title"] as? String) ?: "مصحف العابد")
+                o.put("body", (r["body"] as? String) ?: "")
+                o.put("hour", (r["hour"] as? Number)?.toInt() ?: 8)
+                o.put("minute", (r["minute"] as? Number)?.toInt() ?: 0)
+                o.put("weekday", (r["weekday"] as? Number)?.toInt() ?: 0)
+                o.put("epochMs", (r["epochMs"] as? Number)?.toLong() ?: 0L)
+                o.put("targetPage", (r["targetPage"] as? Number)?.toInt() ?: 0)
+                o.put("shortcut", (r["shortcut"] as? String) ?: "")
+                arr.put(o)
+            }}
+            prefs.edit().putString("reminders_json", arr.toString()).apply()
+            scheduleFromSaved(context)
+        }}
+
+        fun scheduleFromSaved(context: Context) {{
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            for (code in 9100..9130) {{
+                val cancelIntent = Intent(context, DailyRemindersReceiver::class.java).apply {{
+                    action = ACTION_DAILY_REMINDER
+                }}
+                val pi = PendingIntent.getBroadcast(
+                    context, code, cancelIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                am.cancel(pi)
+            }}
+            val prefs = context.getSharedPreferences("mushaf_daily_reminders_prefs", Context.MODE_PRIVATE)
+            val raw = prefs.getString("reminders_json", "[]") ?: "[]"
+            val now = Calendar.getInstance()
+            try {{
+                val arr = JSONArray(raw)
+                for (i in 0 until minOf(arr.length(), 30)) {{
+                    val o = arr.getJSONObject(i)
+                    val id = o.optInt("id", 9100 + i)
+                    val title = o.optString("title", "مصحف العابد")
+                    val body = o.optString("body", "")
+                    val hour = o.optInt("hour", 8)
+                    val minute = o.optInt("minute", 0)
+                    val weekday = o.optInt("weekday", 0) // 0=daily, 1=Sun..7=Sat (Calendar constants)
+                    val epochMs = o.optLong("epochMs", 0L)
+                    val targetPage = o.optInt("targetPage", 0)
+                    val shortcut = o.optString("shortcut", "")
+
+                    val triggerMs: Long = if (epochMs > now.timeInMillis) {{
+                        epochMs
+                    }} else if (epochMs > 0L) {{
+                        continue
+                    }} else {{
+                        val cal = Calendar.getInstance().apply {{
+                            set(Calendar.HOUR_OF_DAY, hour)
+                            set(Calendar.MINUTE, minute)
+                            set(Calendar.SECOND, 0)
+                            set(Calendar.MILLISECOND, 0)
+                            if (weekday in 1..7) {{
+                                set(Calendar.DAY_OF_WEEK, weekday)
+                                if (!after(now)) add(Calendar.WEEK_OF_YEAR, 1)
+                            }} else {{
+                                if (!after(now)) add(Calendar.DAY_OF_YEAR, 1)
+                            }}
+                        }}
+                        cal.timeInMillis
+                    }}
+
+                    val intent = Intent(context, DailyRemindersReceiver::class.java).apply {{
+                        action = ACTION_DAILY_REMINDER
+                        putExtra("rem_id", id)
+                        putExtra("rem_title", title)
+                        putExtra("rem_body", body)
+                        putExtra("target_page", targetPage)
+                        putExtra("shortcut", shortcut)
+                    }}
+                    val pi = PendingIntent.getBroadcast(
+                        context, id, intent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+                    }} else {{
+                        am.set(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+                    }}
+                }}
+            }} catch (_: Exception) {{}}
+        }}
+    }}
+
+    override fun onReceive(context: Context, intent: Intent) {{
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {{
+            scheduleFromSaved(context)
+            return
+        }}
+        scheduleFromSaved(context)
+        val id = intent.getIntExtra("rem_id", 9100)
+        val title = intent.getStringExtra("rem_title") ?: "مصحف العابد"
+        val body = intent.getStringExtra("rem_body") ?: ""
+        val targetPage = intent.getIntExtra("target_page", 0)
+        val shortcut = intent.getStringExtra("shortcut") ?: ""
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+            val ch = NotificationChannel(CH_ID, "التذكيرات الإسلامية", NotificationManager.IMPORTANCE_DEFAULT)
+            nm.createNotificationChannel(ch)
+        }}
+        val openIntent = Intent(context, MainActivity::class.java).apply {{
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (targetPage in 1..604) putExtra("open_wird_page", targetPage)
+            if (shortcut.isNotEmpty()) putExtra("open_shortcut", shortcut)
+        }}
+        val pi = PendingIntent.getActivity(
+            context, id + 500, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+            Notification.Builder(context, CH_ID)
+        }} else {{
+            @Suppress("DEPRECATION")
+            Notification.Builder(context)
+        }}
+        @Suppress("DEPRECATION")
+        val notif = b
+            .setSmallIcon(context.applicationInfo.icon)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        nm.notify(id, notif)
+    }}
+}}
+"""
+with open(os.path.join(os.path.dirname(kt_path), "DailyRemindersReceiver.kt"), "w", encoding="utf-8") as f:
+    f.write(daily_reminders_kt)
+
 with open(os.path.join(os.path.dirname(kt_path), "BgAudioControlReceiver.kt"), "w", encoding="utf-8") as f:
     f.write(bg_audio_receiver_kt)
 os.makedirs(os.path.join(res_dir, "values"), exist_ok=True)
@@ -1537,6 +1706,12 @@ if os.path.exists(manifest_path):
             <intent-filter>
                 <action android:name="com.alabad.mushaf.ACTION_BG_AUDIO_TOGGLE" />
                 <action android:name="com.alabad.mushaf.ACTION_BG_AUDIO_STOP" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".DailyRemindersReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="com.alabad.mushaf.ACTION_DAILY_REMINDER" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
     </application>""",

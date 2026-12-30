@@ -717,4 +717,128 @@ class StorageService {
     await (await SharedPreferences.getInstance()).setString(_kHifzReviewDates, jsonEncode(enc));
   }
 
+
+  // ── التنبيهات الموحّدة وسجل البحث وفحص التحديثات (V1.0.0+70) ──
+  static const _kRemindersMuted = 'rem_muted_all_v1';
+  static const _kPreAdhan10Min = 'rem_pre_adhan_10m_v1';
+  static const _kRemKahfEn = 'rem_kahf_en_v1';
+  static const _kRemKahfHour = 'rem_kahf_h_v1';
+  static const _kRemKahfMin = 'rem_kahf_m_v1';
+  static const _kRemMorningEn = 'rem_morning_en_v1';
+  static const _kRemMorningHour = 'rem_morning_h_v1';
+  static const _kRemMorningMin = 'rem_morning_m_v1';
+  static const _kRemEveningEn = 'rem_evening_en_v1';
+  static const _kRemEveningHour = 'rem_evening_h_v1';
+  static const _kRemEveningMin = 'rem_evening_m_v1';
+  static const _kRemMulkEn = 'rem_mulk_en_v1';
+  static const _kRemMulkHour = 'rem_mulk_h_v1';
+  static const _kRemMulkMin = 'rem_mulk_m_v1';
+  static const _kRemFastMonThuEn = 'rem_fast_monthu_en_v1';
+  static const _kRemFastHour = 'rem_fast_h_v1';
+  static const _kRemFastMin = 'rem_fast_m_v1';
+  static const _kRemFastWhiteEn = 'rem_fast_white_en_v1';
+  static const _kSearchHistory = 'search_history_v1';
+  static const _kLastUpdateCheckDay = 'last_update_check_day_v1';
+
+  Future<bool> getRemindersMuted() async => (await SharedPreferences.getInstance()).getBool(_kRemindersMuted) ?? false;
+  Future<void> saveRemindersMuted(bool v) async => (await SharedPreferences.getInstance()).setBool(_kRemindersMuted, v);
+
+  Future<bool> getPreAdhan10Min() async => (await SharedPreferences.getInstance()).getBool(_kPreAdhan10Min) ?? false;
+  Future<void> savePreAdhan10Min(bool v) async => (await SharedPreferences.getInstance()).setBool(_kPreAdhan10Min, v);
+
+  Future<bool> getRemKahfEnabled() async => (await SharedPreferences.getInstance()).getBool(_kRemKahfEn) ?? false;
+  Future<void> saveRemKahfEnabled(bool v) async => (await SharedPreferences.getInstance()).setBool(_kRemKahfEn, v);
+  Future<(int, int)> getRemKahfTime() async {
+    final p = await SharedPreferences.getInstance();
+    return (p.getInt(_kRemKahfHour) ?? 9, p.getInt(_kRemKahfMin) ?? 0);
+  }
+  Future<void> saveRemKahfTime(int h, int m) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt(_kRemKahfHour, h);
+    await p.setInt(_kRemKahfMin, m);
+  }
+
+  Future<bool> getRemMorningEnabled() async => (await SharedPreferences.getInstance()).getBool(_kRemMorningEn) ?? false;
+  Future<void> saveRemMorningEnabled(bool v) async => (await SharedPreferences.getInstance()).setBool(_kRemMorningEn, v);
+  Future<(int, int)> getRemMorningTime() async {
+    final p = await SharedPreferences.getInstance();
+    return (p.getInt(_kRemMorningHour) ?? 6, p.getInt(_kRemMorningMin) ?? 30);
+  }
+  Future<void> saveRemMorningTime(int h, int m) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt(_kRemMorningHour, h);
+    await p.setInt(_kRemMorningMin, m);
+  }
+
+  Future<bool> getRemEveningEnabled() async => (await SharedPreferences.getInstance()).getBool(_kRemEveningEn) ?? false;
+  Future<void> saveRemEveningEnabled(bool v) async => (await SharedPreferences.getInstance()).setBool(_kRemEveningEn, v);
+  Future<(int, int)> getRemEveningTime() async {
+    final p = await SharedPreferences.getInstance();
+    return (p.getInt(_kRemEveningHour) ?? 17, p.getInt(_kRemEveningMin) ?? 0);
+  }
+  Future<void> saveRemEveningTime(int h, int m) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt(_kRemEveningHour, h);
+    await p.setInt(_kRemEveningMin, m);
+  }
+
+  Future<bool> getRemMulkEnabled() async => (await SharedPreferences.getInstance()).getBool(_kRemMulkEn) ?? false;
+  Future<void> saveRemMulkEnabled(bool v) async => (await SharedPreferences.getInstance()).setBool(_kRemMulkEn, v);
+  Future<(int, int)> getRemMulkTime() async {
+    final p = await SharedPreferences.getInstance();
+    return (p.getInt(_kRemMulkHour) ?? 22, p.getInt(_kRemMulkMin) ?? 0);
+  }
+  Future<void> saveRemMulkTime(int h, int m) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt(_kRemMulkHour, h);
+    await p.setInt(_kRemMulkMin, m);
+  }
+
+  Future<bool> getRemFastMonThuEnabled() async => (await SharedPreferences.getInstance()).getBool(_kRemFastMonThuEn) ?? false;
+  Future<void> saveRemFastMonThuEnabled(bool v) async => (await SharedPreferences.getInstance()).setBool(_kRemFastMonThuEn, v);
+  Future<(int, int)> getRemFastTime() async {
+    final p = await SharedPreferences.getInstance();
+    return (p.getInt(_kRemFastHour) ?? 20, p.getInt(_kRemFastMin) ?? 30);
+  }
+  Future<void> saveRemFastTime(int h, int m) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt(_kRemFastHour, h);
+    await p.setInt(_kRemFastMin, m);
+  }
+
+  Future<bool> getRemFastWhiteEnabled() async => (await SharedPreferences.getInstance()).getBool(_kRemFastWhiteEn) ?? false;
+  Future<void> saveRemFastWhiteEnabled(bool v) async => (await SharedPreferences.getInstance()).setBool(_kRemFastWhiteEn, v);
+
+  Future<List<String>> getSearchHistory() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getStringList(_kSearchHistory) ?? <String>[];
+  }
+
+  Future<List<String>> addSearchHistory(String query) async {
+    final q = query.trim();
+    if (q.length < 2) return getSearchHistory();
+    final p = await SharedPreferences.getInstance();
+    final list = List<String>.from(p.getStringList(_kSearchHistory) ?? <String>[]);
+    list.removeWhere((e) => e == q);
+    list.insert(0, q);
+    if (list.length > 12) list.removeRange(12, list.length);
+    await p.setStringList(_kSearchHistory, list);
+    return list;
+  }
+
+  Future<List<String>> removeSearchHistory(String query) async {
+    final p = await SharedPreferences.getInstance();
+    final list = List<String>.from(p.getStringList(_kSearchHistory) ?? <String>[]);
+    list.remove(query);
+    await p.setStringList(_kSearchHistory, list);
+    return list;
+  }
+
+  Future<void> clearSearchHistory() async {
+    final p = await SharedPreferences.getInstance();
+    await p.remove(_kSearchHistory);
+  }
+
+  Future<String> getLastUpdateCheckDay() async => (await SharedPreferences.getInstance()).getString(_kLastUpdateCheckDay) ?? '';
+  Future<void> saveLastUpdateCheckDay(String day) async => (await SharedPreferences.getInstance()).setString(_kLastUpdateCheckDay, day);
 }

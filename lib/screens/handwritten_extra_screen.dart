@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -37,31 +38,112 @@ const Set<String> _kUncroppedCoverFiles = {
   'pdf_005.webp',
 };
 
+const String kAsmaCdnBase =
+    'https://cdn.jsdelivr.net/gh/itqan-tech-app/mushaf-alabad@main/assets/cdn_audio/asma';
+const String kAsmaRawBase =
+    'https://raw.githubusercontent.com/itqan-tech-app/mushaf-alabad/main/assets/cdn_audio/asma';
+
+/// أصوات أسماء الله الحسنى:
+/// 1) الشيخ سيد النقشبندي — مدمج ومقصوص باحتراف داخل التطبيق (يعمل 100% دون إنترنت)
+/// 2) صوتان إضافيان مضغوطان وسريعان جداً عبر jsDelivr مع بديل احتياطي
 const List<Map<String, String>> kAsmaAlHusnaVoices = [
   {
     'id': 'naqshbandi',
     'name': 'الشيخ سيد النقشبندي',
-    'url': 'https://archive.org/download/54696850/%D8%A3%D8%B3%D9%85%D8%A7%D8%A1%20%D8%A7%D9%84%D9%84%D9%87%20%D8%A7%D9%84%D8%AD%D8%B3%D9%86%D9%89%20-%20%D8%A7%D9%84%D8%B4%D9%8A%D8%AE%20%D8%B3%D9%8A%D8%AF%20%D8%A7%D9%84%D9%86%D9%82%D8%B4%D8%A8%D9%86%D8%AF%D9%8A-55752784.mp3',
+    'bundled': 'true',
+    'asset': 'audio/asma_naqshbandi.mp3',
   },
   {
     'id': 'fayoumi',
     'name': 'الشيخ محمد الفيومي وبطانته',
-    'url': 'https://archive.org/download/54696850/%D8%A3%D8%B3%D9%85%D8%A7%D8%A1%20%D8%A7%D9%84%D9%84%D9%87%20%D8%A7%D9%84%D8%AD%D8%B3%D9%86%D9%89%20-%D8%A8%D8%B5%D9%88%D8%AA%20%D8%A7%D9%84%D8%B4%D9%8A%D8%AE%20%D9%85%D8%AD%D9%85%D8%AF%20%D8%A7%D9%84%D9%81%D9%8A%D9%88%D9%85%D9%89%20%D9%88%D8%A8%D8%B7%D8%A7%D9%86%D8%AA%D9%87-99911489.mp3',
+    'cdn': '$kAsmaCdnBase/fayoumi.mp3',
+    'raw': '$kAsmaRawBase/fayoumi.mp3',
+    'url':
+        'https://archive.org/download/54696850/%D8%A3%D8%B3%D9%85%D8%A7%D8%A1%20%D8%A7%D9%84%D9%84%D9%87%20%D8%A7%D9%84%D8%AD%D8%B3%D9%86%D9%89%20-%D8%A8%D8%B5%D9%88%D8%AA%20%D8%A7%D9%84%D8%B4%D9%8A%D8%AE%20%D9%85%D8%AD%D9%85%D8%AF%20%D8%A7%D9%84%D9%81%D9%8A%D9%88%D9%85%D9%89%20%D9%88%D8%A8%D8%B7%D8%A7%D9%86%D8%AA%D9%87-99911489.mp3',
   },
   {
     'id': 'complete99',
     'name': 'تلاوة أسماء الله الحسنى (99 اسماً كاملة)',
-    'url': 'https://archive.org/download/AsmaUlHusna99NamesofALLAH_201808/Asma-ul-Husna-99Nam-Download-From-YTPak.com.mp3',
-  },
-  {
-    'id': 'saeed',
-    'name': 'الشيخ سعيد محمود — أسماء الله الحسنى',
-    'url': 'https://archive.org/download/alasmaa-alhosna/alasmaa-alhosna/001.mp3',
+    'cdn': '$kAsmaCdnBase/complete99.mp3',
+    'raw': '$kAsmaRawBase/complete99.mp3',
+    'url':
+        'https://archive.org/download/AsmaUlHusna99NamesofALLAH_201808/Asma-ul-Husna-99Nam-Download-From-YTPak.com.mp3',
   },
 ];
 
+/// أسماء الله الحسنى التسعة والتسعون بترتيب لوحة مصحف العابد المخطوطة (pdf_612.webp)
+const List<String> kAsma99Names = [
+  'الله',
+  'الرحمن', 'الرحيم', 'الملك', 'القدوس', 'السلام', 'المؤمن', 'المهيمن', 'العزيز', 'الجبار', 'المتكبر',
+  'الخالق', 'البارئ', 'المصور', 'الغفار', 'القهار', 'الوهاب', 'الرزاق', 'الفتاح', 'العليم', 'القابض',
+  'الباسط', 'الخافض', 'الرافع', 'المعز', 'المذل', 'السميع', 'البصير', 'الحكم', 'العدل', 'اللطيف',
+  'الخبير', 'الحليم', 'العظيم',
+  'الغفور', 'الشكور', 'العلي', 'الكبير', 'الحفيظ', 'المقيت', 'الحسيب', 'الجليل', 'الكريم', 'الرقيب',
+  'المجيب', 'الواسع', 'الحكيم', 'الودود', 'المجيد', 'الباعث', 'الشهيد', 'الحق', 'الوكيل', 'القوي',
+  'المتين', 'الولي', 'الحميد', 'المحصي', 'المبدئ', 'المعيد', 'المحيي', 'المميت', 'الحي', 'القيوم',
+  'الواجد', 'الماجد', 'الواحد',
+  'الصمد', 'القادر', 'المقتدر', 'المقدم', 'المؤخر', 'الأول', 'الآخر', 'الظاهر', 'الباطن', 'الوالي',
+  'المتعالي', 'البر', 'التواب', 'المنتقم', 'العفو', 'الرؤوف', 'مالك الملك', 'ذو الجلال والإكرام',
+  'المقسط', 'الجامع', 'الغني', 'المغني', 'المانع', 'الضار', 'النافع', 'النور', 'الهادي', 'البديع',
+  'الباقي', 'الوارث', 'الرشيد', 'الصبور',
+];
 
-Widget _buildCroppedExtraWithLetterBadge(Widget img, String fileName, {required bool isNight}) {
+/// إحداثيات الخلايا الدقيقة لجدول أسماء الله الحسنى على صفحة pdf_612.webp (نسبية 0..1)
+final List<Rect> kAsma99Rects = _buildAsma99Rects();
+
+List<Rect> _buildAsma99Rects() {
+  final rects = <Rect>[];
+  // 0: لفظ الجلالة «الله» بالأحمر في رأس اللوحة
+  rects.add(const Rect.fromLTRB(0.555, 0.180, 0.640, 0.228));
+
+  const double gridLeft = 0.1655;
+  const double gridRight = 0.8240;
+  const double gridTop = 0.2309;
+  const double gridBottom = 0.8737;
+  const double colW = (gridRight - gridLeft) / 9.0;
+  const double rowH = (gridBottom - gridTop) / 11.0;
+
+  Rect cell(int rtlCol, int row, {int colSpan = 1}) {
+    final double xRight = gridRight - rtlCol * colW;
+    final double xLeft = (gridRight - (rtlCol + colSpan) * colW).clamp(gridLeft, gridRight);
+    final double yTop = gridTop + row * rowH;
+    final double yBot = yTop + rowH;
+    return Rect.fromLTRB(xLeft, yTop, xRight, yBot);
+  }
+
+  // الكتلة اليمنى (أعمدة RTL 0..2 × صفوف 0..10 = 33 اسماً: الرحمن..العظيم)
+  for (int r = 0; r < 11; r++) {
+    for (int c = 0; c < 3; c++) {
+      rects.add(cell(c, r));
+    }
+  }
+  // الكتلة الوسطى (أعمدة RTL 3..5 × صفوف 0..10 = 33 اسماً: الغفور..الواحد)
+  for (int r = 0; r < 11; r++) {
+    for (int c = 3; c < 6; c++) {
+      rects.add(cell(c, r));
+    }
+  }
+  // الكتلة اليسرى (أعمدة RTL 6..8 × صفوف 0..10 = 32 اسماً مع خلية «مالك الملك» المدمجة)
+  for (int r = 0; r < 11; r++) {
+    if (r == 5) {
+      rects.add(cell(6, r)); // الرؤوف (82)
+      rects.add(cell(7, r, colSpan: 2)); // مالك الملك (83)
+    } else {
+      for (int c = 6; c < 9; c++) {
+        rects.add(cell(c, r));
+      }
+    }
+  }
+  return rects;
+}
+
+Widget _buildCroppedExtraWithLetterBadge(
+  Widget img,
+  String fileName, {
+  required bool isNight,
+  int? activeAsmaIndex,
+  ValueChanged<int>? onTapAsmaIndex,
+}) {
   final Rect ob = kExtraOuterBoxes[fileName] ?? const Rect.fromLTRB(0.124, 0.088, 0.878, 0.908);
   final String letter = kExtraPageLetters[fileName] ?? '';
 
@@ -79,6 +161,14 @@ Widget _buildCroppedExtraWithLetterBadge(Widget img, String fileName, {required 
   const double badgeW = 112.0;
   const double badgeH = 42.0;
 
+  final bool isAsmaPage = fileName == 'pdf_612.webp';
+  final Rect? hlRect = (isAsmaPage &&
+          activeAsmaIndex != null &&
+          activeAsmaIndex >= 0 &&
+          activeAsmaIndex < kAsma99Rects.length)
+      ? kAsma99Rects[activeAsmaIndex]
+      : null;
+
   final Widget fullStack = SizedBox(
     width: 1000,
     height: 1400,
@@ -86,6 +176,46 @@ Widget _buildCroppedExtraWithLetterBadge(Widget img, String fileName, {required 
       fit: StackFit.expand,
       children: [
         img,
+        if (hlRect != null)
+          Positioned(
+            left: hlRect.left * 1000.0,
+            top: hlRect.top * 1400.0,
+            width: hlRect.width * 1000.0,
+            height: hlRect.height * 1400.0,
+            child: IgnorePointer(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                decoration: BoxDecoration(
+                  color: isNight ? const Color(0x55E5C158) : const Color(0x4AD4AF37),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: isNight ? const Color(0xFFFFD966) : const Color(0xFFB8860B),
+                    width: 3.2,
+                  ),
+                  boxShadow: const [
+                    BoxShadow(color: Color(0x55D4AF37), blurRadius: 10, spreadRadius: 1),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        if (isAsmaPage && onTapAsmaIndex != null)
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTapUp: (details) {
+                final double nx = details.localPosition.dx / 1000.0;
+                final double ny = details.localPosition.dy / 1400.0;
+                final pt = Offset(nx, ny);
+                for (int i = 0; i < kAsma99Rects.length; i++) {
+                  if (kAsma99Rects[i].contains(pt)) {
+                    onTapAsmaIndex(i);
+                    return;
+                  }
+                }
+              },
+            ),
+          ),
         if (letter.isNotEmpty)
           Positioned(
             left: cx - badgeW / 2,
@@ -149,6 +279,527 @@ Widget _buildCroppedExtraWithLetterBadge(Widget img, String fileName, {required 
   );
 }
 
+/// متحكم مشترك لصوت أسماء الله الحسنى وتظليل الأسماء المتزامن
+/// يُستخدم في كل من الشاشة المستقلة (من القائمة) وبطاقة الملحق بعد سورة الناس
+class _AsmaPlaybackController extends ChangeNotifier {
+  final AudioPlayer player = AudioPlayer();
+  String selectedVoiceId = 'naqshbandi';
+  bool playing = false;
+  bool loading = false;
+  Duration position = Duration.zero;
+  Duration duration = Duration.zero;
+  int? activeNameIndex;
+  final Map<String, bool> downloaded = {};
+  final Map<String, double> downloadProgress = {};
+
+  StreamSubscription<PlayerState>? _stSub;
+  StreamSubscription<Duration>? _posSub;
+  StreamSubscription<Duration>? _durSub;
+  StreamSubscription<void>? _cmpSub;
+  bool _disposed = false;
+
+  _AsmaPlaybackController() {
+    _stSub = player.onPlayerStateChanged.listen((st) {
+      playing = st == PlayerState.playing;
+      if (st == PlayerState.playing || st == PlayerState.stopped || st == PlayerState.completed) {
+        loading = false;
+      }
+      _safeNotify();
+    });
+    _durSub = player.onDurationChanged.listen((d) {
+      if (d.inMilliseconds > 0) {
+        duration = d;
+        _updateActiveIndexFromPosition();
+        _safeNotify();
+      }
+    });
+    _posSub = player.onPositionChanged.listen((p) {
+      position = p;
+      _updateActiveIndexFromPosition();
+      _safeNotify();
+    });
+    _cmpSub = player.onPlayerComplete.listen((_) {
+      playing = false;
+      position = Duration.zero;
+      activeNameIndex = null;
+      _safeNotify();
+    });
+    refreshDownloaded();
+  }
+
+  void _safeNotify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  Map<String, String> get activeVoice => kAsmaAlHusnaVoices.firstWhere(
+        (v) => v['id'] == selectedVoiceId,
+        orElse: () => kAsmaAlHusnaVoices.first,
+      );
+
+  bool isBundled(Map<String, String> v) => v['bundled'] == 'true';
+
+  void _updateActiveIndexFromPosition() {
+    final totalMs = duration.inMilliseconds;
+    if (totalMs <= 0) return;
+    // هامش بداية/نهاية خفيف يتناسب مع التسجيل المقصوص
+    final introMs = selectedVoiceId == 'naqshbandi' ? 3200 : (totalMs * 0.02).round();
+    final outroMs = selectedVoiceId == 'naqshbandi' ? 2200 : (totalMs * 0.02).round();
+    final usableMs = (totalMs - introMs - outroMs).clamp(1000, totalMs);
+    final posMs = (position.inMilliseconds - introMs).clamp(0, usableMs);
+    final idx = ((posMs / usableMs) * kAsma99Names.length).floor().clamp(0, kAsma99Names.length - 1);
+    activeNameIndex = idx;
+  }
+
+  Future<void> seekToNameIndex(int index, {required BuildContext context}) async {
+    final clamped = index.clamp(0, kAsma99Names.length - 1);
+    activeNameIndex = clamped;
+    _safeNotify();
+    if (!playing && duration.inMilliseconds <= 0) {
+      await togglePlay(context);
+    }
+    final totalMs = duration.inMilliseconds > 0
+        ? duration.inMilliseconds
+        : (selectedVoiceId == 'naqshbandi' ? 173600 : 180000);
+    final introMs = selectedVoiceId == 'naqshbandi' ? 3200 : (totalMs * 0.02).round();
+    final outroMs = selectedVoiceId == 'naqshbandi' ? 2200 : (totalMs * 0.02).round();
+    final usableMs = (totalMs - introMs - outroMs).clamp(1000, totalMs);
+    final targetMs = introMs + ((clamped / kAsma99Names.length) * usableMs).round();
+    try {
+      await player.seek(Duration(milliseconds: targetMs.clamp(0, totalMs)));
+    } catch (_) {}
+  }
+
+  Future<void> refreshDownloaded() async {
+    if (kIsWeb) return;
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final map = <String, bool>{};
+      for (final v in kAsmaAlHusnaVoices) {
+        final id = v['id'] ?? '';
+        if (isBundled(v)) {
+          map[id] = true;
+          continue;
+        }
+        final f = File('${dir.path}/asma_$id.mp3');
+        map[id] = await f.exists() && (await f.length()) > 2048;
+      }
+      downloaded
+        ..clear()
+        ..addAll(map);
+      _safeNotify();
+    } catch (_) {}
+  }
+
+  Future<void> togglePlay(BuildContext context) async {
+    if (playing) {
+      await player.pause();
+      playing = false;
+      _safeNotify();
+      return;
+    }
+    final v = activeVoice;
+    final id = v['id'] ?? '';
+    loading = true;
+    _safeNotify();
+    try {
+      await player.stop();
+      if (isBundled(v)) {
+        final assetPath = v['asset'] ?? 'audio/asma_naqshbandi.mp3';
+        await player.play(AssetSource(assetPath));
+        return;
+      }
+      if (!kIsWeb) {
+        final dir = await getApplicationDocumentsDirectory();
+        final f = File('${dir.path}/asma_$id.mp3');
+        if (await f.exists() && (await f.length()) > 2048) {
+          await player.play(DeviceFileSource(f.path));
+          return;
+        }
+      }
+      final candidates = <String>[
+        if ((v['cdn'] ?? '').isNotEmpty) v['cdn']!,
+        if ((v['raw'] ?? '').isNotEmpty) v['raw']!,
+        if ((v['url'] ?? '').isNotEmpty) v['url']!,
+      ];
+      bool started = false;
+      for (final u in candidates) {
+        try {
+          await player.play(UrlSource(u));
+          started = true;
+          break;
+        } catch (_) {}
+      }
+      if (!started) throw Exception('no_source');
+    } catch (_) {
+      loading = false;
+      playing = false;
+      _safeNotify();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذّر تشغيل الصوت حالياً، تأكد من اتصال الإنترنت')),
+        );
+      }
+    }
+  }
+
+  Future<void> downloadVoice(Map<String, String> v, BuildContext context,
+      [void Function(VoidCallback)? sheetSet]) async {
+    if (kIsWeb || isBundled(v)) return;
+    final id = v['id'] ?? '';
+    if (id.isEmpty) return;
+    final candidates = <String>[
+      if ((v['cdn'] ?? '').isNotEmpty) v['cdn']!,
+      if ((v['raw'] ?? '').isNotEmpty) v['raw']!,
+      if ((v['url'] ?? '').isNotEmpty) v['url']!,
+    ];
+    if (candidates.isEmpty) return;
+
+    downloadProgress[id] = 0.02;
+    _safeNotify();
+    sheetSet?.call(() {});
+
+    bool ok = false;
+    final client = http.Client();
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final f = File('${dir.path}/asma_$id.mp3');
+      for (final u in candidates) {
+        try {
+          final req = http.Request('GET', Uri.parse(u));
+          final resp = await client.send(req).timeout(const Duration(seconds: 25));
+          if (resp.statusCode != 200) continue;
+          final total = resp.contentLength ?? 0;
+          final bytes = <int>[];
+          int received = 0;
+          await for (final chunk in resp.stream.timeout(const Duration(seconds: 25))) {
+            bytes.addAll(chunk);
+            received += chunk.length;
+            if (total > 0) {
+              downloadProgress[id] = (received / total).clamp(0.02, 0.99);
+              _safeNotify();
+              sheetSet?.call(() {});
+            }
+          }
+          if (bytes.length > 2048) {
+            await f.writeAsBytes(bytes, flush: true);
+            ok = true;
+            break;
+          }
+        } catch (_) {}
+      }
+      if (ok) {
+        downloaded[id] = true;
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('تم تنزيل «${v['name']}» للعمل دون إنترنت ✓')),
+          );
+        }
+      } else if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذّر التنزيل حالياً، تأكد من اتصال الإنترنت')),
+        );
+      }
+    } finally {
+      client.close();
+      downloadProgress.remove(id);
+      _safeNotify();
+      sheetSet?.call(() {});
+    }
+  }
+
+  Future<void> deleteVoice(Map<String, String> v, BuildContext context,
+      [void Function(VoidCallback)? sheetSet]) async {
+    if (kIsWeb || isBundled(v)) return;
+    final id = v['id'] ?? '';
+    if (id.isEmpty) return;
+    if (selectedVoiceId == id && playing) {
+      await player.stop();
+      playing = false;
+    }
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final f = File('${dir.path}/asma_$id.mp3');
+      if (await f.exists()) await f.delete();
+      downloaded[id] = false;
+      _safeNotify();
+      sheetSet?.call(() {});
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تم حذف صوت «${v['name']}» من الجهاز')),
+        );
+      }
+    } catch (_) {}
+  }
+
+  void openVoiceSheet(BuildContext context) {
+    refreshDownloaded();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0B3B2E),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: SafeArea(
+            top: false,
+            bottom: true,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.record_voice_over, color: Color(0xFFE5C158), size: 20),
+                      SizedBox(width: 8),
+                      Text(
+                        'اختيار صوت أسماء الله الحسنى',
+                        style: TextStyle(color: Color(0xFFE5C158), fontWeight: FontWeight.bold, fontSize: 15),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  ...kAsmaAlHusnaVoices.map((v) {
+                    final id = v['id'] ?? '';
+                    final name = v['name'] ?? '';
+                    final sel = id == selectedVoiceId;
+                    final bundled = isBundled(v);
+                    final saved = bundled || downloaded[id] == true;
+                    final prog = downloadProgress[id];
+                    final busy = prog != null;
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: sel ? const Color(0x28E5C158) : const Color(0x14FFFFFF),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: sel ? const Color(0xFFE5C158) : const Color(0x22FFFFFF)),
+                      ),
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(
+                          sel ? Icons.check_circle : Icons.radio_button_unchecked,
+                          color: sel ? const Color(0xFFE5C158) : Colors.white54,
+                        ),
+                        title: Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5)),
+                        subtitle: Text(
+                          bundled
+                              ? 'مدمج داخل التطبيق • يعمل 100% دون إنترنت ✓'
+                              : (kIsWeb
+                                  ? 'تشغيل مباشر عبر المتصفح'
+                                  : (busy
+                                      ? 'جاري التنزيل ${(prog * 100).round()}%...'
+                                      : (saved ? 'محفوظ دون إنترنت ✓' : 'تنزيل سريع (~350 ك.ب) أو تشغيل مباشر'))),
+                          style: TextStyle(
+                            color: saved ? const Color(0xFF8CE6A8) : Colors.white60,
+                            fontSize: 11,
+                          ),
+                        ),
+                        trailing: (kIsWeb || bundled)
+                            ? (bundled ? const Icon(Icons.offline_pin, color: Color(0xFF8CE6A8), size: 20) : null)
+                            : busy
+                                ? SizedBox(
+                                    width: 34,
+                                    height: 34,
+                                    child: Stack(
+                                      alignment: Alignment.center,
+                                      children: [
+                                        CircularProgressIndicator(
+                                          value: prog,
+                                          strokeWidth: 2.5,
+                                          color: const Color(0xFFE5C158),
+                                          backgroundColor: Colors.white24,
+                                        ),
+                                        Text(
+                                          '${(prog * 100).round()}%',
+                                          style: const TextStyle(color: Color(0xFFE5C158), fontSize: 8.5, fontWeight: FontWeight.bold),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : saved
+                                    ? IconButton(
+                                        tooltip: 'حذف من الجهاز',
+                                        icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
+                                        onPressed: () => deleteVoice(v, context, setS),
+                                      )
+                                    : IconButton(
+                                        tooltip: 'تنزيل للعمل دون نت',
+                                        icon: const Icon(Icons.download_for_offline_outlined, color: Color(0xFFE5C158), size: 22),
+                                        onPressed: () => downloadVoice(v, context, setS),
+                                      ),
+                        onTap: () async {
+                          final changed = selectedVoiceId != id;
+                          selectedVoiceId = id;
+                          _safeNotify();
+                          setS(() {});
+                          if (changed && playing) {
+                            await player.stop();
+                            playing = false;
+                            _safeNotify();
+                            if (context.mounted) await togglePlay(context);
+                          }
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        },
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget buildBar(BuildContext context, {bool compact = false}) {
+    final v = activeVoice;
+    final id = v['id'] ?? '';
+    final bundled = isBundled(v);
+    final saved = bundled || downloaded[id] == true;
+    final prog = downloadProgress[id];
+    final busy = prog != null;
+    final activeName = (activeNameIndex != null &&
+            activeNameIndex! >= 0 &&
+            activeNameIndex! < kAsma99Names.length)
+        ? kAsma99Names[activeNameIndex!]
+        : null;
+
+    return Container(
+      color: const Color(0xFF0B3B2E),
+      padding: EdgeInsets.symmetric(horizontal: 10, vertical: compact ? 6 : 8),
+      child: SafeArea(
+        top: false,
+        bottom: true,
+        child: Row(
+          children: [
+            IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+              onPressed: loading ? null : () => togglePlay(context),
+              icon: loading
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2.2, color: Color(0xFFE5C158)),
+                    )
+                  : Icon(
+                      playing ? Icons.pause_circle_filled : Icons.play_circle_filled,
+                      color: const Color(0xFFE5C158),
+                      size: compact ? 34 : 36,
+                    ),
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: InkWell(
+                onTap: () => openVoiceSheet(context),
+                borderRadius: BorderRadius.circular(10),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              v['name'] ?? 'أسماء الله الحسنى',
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.keyboard_arrow_up, color: Color(0xFFE5C158), size: 18),
+                          if (activeName != null) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: const Color(0x33E5C158),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: const Color(0xFFE5C158), width: 0.9),
+                              ),
+                              child: Text(
+                                activeName,
+                                style: const TextStyle(
+                                  color: Color(0xFFE5C158),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      Text(
+                        playing
+                            ? 'اضغط على أي اسم في اللوحة للانتقال إليه'
+                            : (bundled
+                                ? 'مدمج دون إنترنت ✓ • اضغط لتغيير القارئ'
+                                : (saved ? 'محفوظ دون إنترنت ✓ • اضغط لتغيير القارئ' : 'استماع لأسماء الله الحسنى • اضغط لتغيير القارئ')),
+                        style: const TextStyle(color: Colors.white70, fontSize: 11),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (!kIsWeb && !bundled)
+              busy
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: SizedBox(
+                        width: 28,
+                        height: 28,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            CircularProgressIndicator(
+                              value: prog,
+                              strokeWidth: 2.2,
+                              color: const Color(0xFFE5C158),
+                              backgroundColor: Colors.white24,
+                            ),
+                            Text(
+                              '${(prog * 100).round()}%',
+                              style: const TextStyle(color: Color(0xFFE5C158), fontSize: 8, fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : saved
+                      ? IconButton(
+                          tooltip: 'إدارة الأصوات',
+                          icon: const Icon(Icons.check_circle, color: Color(0xFF8CE6A8), size: 22),
+                          onPressed: () => openVoiceSheet(context),
+                        )
+                      : IconButton(
+                          tooltip: 'تنزيل للعمل دون إنترنت',
+                          icon: const Icon(Icons.download_for_offline_outlined, color: Color(0xFFE5C158), size: 24),
+                          onPressed: () => downloadVoice(v, context),
+                        ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _stSub?.cancel();
+    _posSub?.cancel();
+    _durSub?.cancel();
+    _cmpSub?.cancel();
+    player.dispose();
+    super.dispose();
+  }
+}
+
 class HandwrittenExtraScreen extends StatefulWidget {
   final String title;
   final List<String> fileNames; // e.g. ['pdf_610.webp', 'pdf_611.webp']
@@ -169,12 +820,7 @@ class HandwrittenExtraScreen extends StatefulWidget {
 
 class _HandwrittenExtraScreenState extends State<HandwrittenExtraScreen> {
   int _currentIndex = 0;
-  final AudioPlayer _asmaPlayer = AudioPlayer();
-  String _selectedAsmaVoiceId = 'naqshbandi';
-  bool _asmaPlaying = false;
-  bool _asmaLoading = false;
-  final Map<String, bool> _asmaDownloaded = {};
-  final Set<String> _asmaDownloading = {};
+  _AsmaPlaybackController? _asmaCtrl;
 
   bool get _isAsmaScreen => widget.fileNames.contains('pdf_612.webp');
 
@@ -182,316 +828,22 @@ class _HandwrittenExtraScreenState extends State<HandwrittenExtraScreen> {
   void initState() {
     super.initState();
     if (_isAsmaScreen) {
-      _asmaPlayer.onPlayerStateChanged.listen((st) {
-        if (mounted) {
-          setState(() {
-            _asmaPlaying = st == PlayerState.playing;
-            if (st == PlayerState.playing || st == PlayerState.stopped || st == PlayerState.completed) {
-              _asmaLoading = false;
-            }
-          });
-        }
-      });
-      _asmaPlayer.onPlayerComplete.listen((_) {
-        if (mounted) setState(() => _asmaPlaying = false);
-      });
-      _refreshAsmaDownloaded();
+      _asmaCtrl = _AsmaPlaybackController()..addListener(_onAsmaChanged);
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) precacheExtraPages(context, widget.fileNames, 0);
+    });
+  }
+
+  void _onAsmaChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
-    _asmaPlayer.dispose();
+    _asmaCtrl?.removeListener(_onAsmaChanged);
+    _asmaCtrl?.dispose();
     super.dispose();
-  }
-
-  Future<void> _refreshAsmaDownloaded() async {
-    if (kIsWeb) return;
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-      final map = <String, bool>{};
-      for (final v in kAsmaAlHusnaVoices) {
-        final id = v['id'] ?? '';
-        final f = File('${dir.path}/asma_$id.mp3');
-        map[id] = await f.exists() && (await f.length()) > 2048;
-      }
-      if (mounted) {
-        setState(() {
-          _asmaDownloaded
-            ..clear()
-            ..addAll(map);
-        });
-      }
-    } catch (_) {}
-  }
-
-  Map<String, String> get _activeAsmaVoice => kAsmaAlHusnaVoices.firstWhere(
-        (v) => v['id'] == _selectedAsmaVoiceId,
-        orElse: () => kAsmaAlHusnaVoices.first,
-      );
-
-  Future<void> _toggleAsmaPlay() async {
-    if (_asmaPlaying) {
-      await _asmaPlayer.pause();
-      if (mounted) setState(() => _asmaPlaying = false);
-      return;
-    }
-    final v = _activeAsmaVoice;
-    final id = v['id'] ?? '';
-    final url = v['url'] ?? '';
-    if (url.isEmpty) return;
-    setState(() => _asmaLoading = true);
-    try {
-      await _asmaPlayer.stop();
-      if (!kIsWeb) {
-        final dir = await getApplicationDocumentsDirectory();
-        final f = File('${dir.path}/asma_$id.mp3');
-        if (await f.exists() && (await f.length()) > 2048) {
-          await _asmaPlayer.play(DeviceFileSource(f.path));
-          return;
-        }
-      }
-      await _asmaPlayer.play(UrlSource(url));
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _asmaLoading = false;
-          _asmaPlaying = false;
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تعذّر تشغيل الصوت حالياً، تأكد من اتصال الإنترنت')),
-        );
-      }
-    }
-  }
-
-  Future<void> _downloadAsmaVoice(Map<String, String> v, [void Function(VoidCallback)? sheetSet]) async {
-    if (kIsWeb) return;
-    final id = v['id'] ?? '';
-    final url = v['url'] ?? '';
-    if (id.isEmpty || url.isEmpty) return;
-    setState(() => _asmaDownloading.add(id));
-    sheetSet?.call(() {});
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-      final f = File('${dir.path}/asma_$id.mp3');
-      final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 35));
-      if (res.statusCode == 200 && res.bodyBytes.length > 2048) {
-        await f.writeAsBytes(res.bodyBytes, flush: true);
-        if (mounted) {
-          setState(() => _asmaDownloaded[id] = true);
-          sheetSet?.call(() {});
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('تم تنزيل «${v['name']}» للعمل دون إنترنت ✓')),
-          );
-        }
-      } else if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تعذّر التنزيل حالياً، تأكد من اتصال الإنترنت')),
-        );
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تعذّر التنزيل حالياً، تأكد من اتصال الإنترنت')),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _asmaDownloading.remove(id));
-        sheetSet?.call(() {});
-      }
-    }
-  }
-
-  Future<void> _deleteAsmaVoice(Map<String, String> v, [void Function(VoidCallback)? sheetSet]) async {
-    if (kIsWeb) return;
-    final id = v['id'] ?? '';
-    if (id.isEmpty) return;
-    if (_selectedAsmaVoiceId == id && _asmaPlaying) {
-      await _asmaPlayer.stop();
-      if (mounted) setState(() => _asmaPlaying = false);
-    }
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-      final f = File('${dir.path}/asma_$id.mp3');
-      if (await f.exists()) await f.delete();
-      if (mounted) {
-        setState(() => _asmaDownloaded[id] = false);
-        sheetSet?.call(() {});
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تم حذف صوت «${v['name']}» من الجهاز')),
-        );
-      }
-    } catch (_) {}
-  }
-
-  void _openAsmaVoiceSheet() {
-    _refreshAsmaDownloaded();
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF0B3B2E),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Row(
-                    children: [
-                      Icon(Icons.record_voice_over, color: Color(0xFFE5C158), size: 20),
-                      SizedBox(width: 8),
-                      Text('اختيار صوت أسماء الله الحسنى', style: TextStyle(color: Color(0xFFE5C158), fontWeight: FontWeight.bold, fontSize: 15)),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  ...kAsmaAlHusnaVoices.map((v) {
-                    final id = v['id'] ?? '';
-                    final name = v['name'] ?? '';
-                    final sel = id == _selectedAsmaVoiceId;
-                    final saved = _asmaDownloaded[id] == true;
-                    final busy = _asmaDownloading.contains(id);
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      decoration: BoxDecoration(
-                        color: sel ? const Color(0x28E5C158) : const Color(0x14FFFFFF),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: sel ? const Color(0xFFE5C158) : const Color(0x22FFFFFF)),
-                      ),
-                      child: ListTile(
-                        dense: true,
-                        leading: Icon(
-                          sel ? Icons.check_circle : Icons.radio_button_unchecked,
-                          color: sel ? const Color(0xFFE5C158) : Colors.white54,
-                        ),
-                        title: Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5)),
-                        subtitle: Text(
-                          kIsWeb ? 'تشغيل مباشر' : (saved ? 'محفوظ دون إنترنت ✓' : 'تشغيل عبر الإنترنت أو تنزيل'),
-                          style: TextStyle(color: saved ? const Color(0xFF8CE6A8) : Colors.white60, fontSize: 11),
-                        ),
-                        trailing: kIsWeb
-                            ? null
-                            : busy
-                                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFE5C158)))
-                                : saved
-                                    ? IconButton(
-                                        tooltip: 'حذف من الجهاز',
-                                        icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
-                                        onPressed: () => _deleteAsmaVoice(v, setS),
-                                      )
-                                    : IconButton(
-                                        tooltip: 'تنزيل للعمل دون نت',
-                                        icon: const Icon(Icons.download_for_offline_outlined, color: Color(0xFFE5C158), size: 22),
-                                        onPressed: () => _downloadAsmaVoice(v, setS),
-                                      ),
-                        onTap: () async {
-                          final changed = _selectedAsmaVoiceId != id;
-                          setState(() => _selectedAsmaVoiceId = id);
-                          setS(() {});
-                          if (changed && _asmaPlaying) {
-                            await _asmaPlayer.stop();
-                            setState(() => _asmaPlaying = false);
-                            await _toggleAsmaPlay();
-                          }
-                          if (ctx.mounted) Navigator.pop(ctx);
-                        },
-                      ),
-                    );
-                  }),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAsmaAudioBar() {
-    final v = _activeAsmaVoice;
-    final id = v['id'] ?? '';
-    final saved = _asmaDownloaded[id] == true;
-    final busy = _asmaDownloading.contains(id);
-    return Container(
-      color: const Color(0xFF0B3B2E),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          children: [
-            IconButton(
-              onPressed: _asmaLoading ? null : _toggleAsmaPlay,
-              icon: _asmaLoading
-                  ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.2, color: Color(0xFFE5C158)))
-                  : Icon(
-                      _asmaPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled,
-                      color: const Color(0xFFE5C158),
-                      size: 36,
-                    ),
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: InkWell(
-                onTap: _openAsmaVoiceSheet,
-                borderRadius: BorderRadius.circular(10),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              v['name'] ?? 'أسماء الله الحسنى',
-                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          const Icon(Icons.keyboard_arrow_up, color: Color(0xFFE5C158), size: 18),
-                        ],
-                      ),
-                      Text(
-                        _asmaPlaying
-                            ? 'جاري التشغيل • اضغط لتغيير القارئ'
-                            : (saved ? 'محفوظ دون إنترنت ✓ • اضغط لتغيير القارئ' : 'استماع لأسماء الله الحسنى • اضغط لتغيير القارئ'),
-                        style: const TextStyle(color: Colors.white70, fontSize: 11),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            if (!kIsWeb)
-              busy
-                  ? const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 8),
-                      child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFE5C158))),
-                    )
-                  : saved
-                      ? IconButton(
-                          tooltip: 'حذف الصوت المحفوظ',
-                          icon: const Icon(Icons.check_circle, color: Color(0xFF8CE6A8), size: 22),
-                          onPressed: _openAsmaVoiceSheet,
-                        )
-                      : IconButton(
-                          tooltip: 'تنزيل للعمل دون إنترنت',
-                          icon: const Icon(Icons.download_for_offline_outlined, color: Color(0xFFE5C158), size: 24),
-                          onPressed: () => _downloadAsmaVoice(v),
-                        ),
-          ],
-        ),
-      ),
-    );
   }
 
   ColorFilter? _filter() {
@@ -578,16 +930,21 @@ class _HandwrittenExtraScreenState extends State<HandwrittenExtraScreen> {
         ),
         body: SafeArea(
           top: false,
-          bottom: true,
+          bottom: !_isAsmaScreen,
           child: Builder(
             builder: (ctx) {
               final isLandscape = MediaQuery.of(ctx).orientation == Orientation.landscape;
               Widget buildTile(String fn) {
+                final isAsmaFn = fn == 'pdf_612.webp';
                 final tile = _ExtraPageTile(
                   fileName: fn,
                   filter: filter,
                   isNight: isNight,
                   fillScreen: !isLandscape,
+                  activeAsmaIndex: isAsmaFn ? _asmaCtrl?.activeNameIndex : null,
+                  onTapAsmaIndex: isAsmaFn && _asmaCtrl != null
+                      ? (idx) => _asmaCtrl!.seekToNameIndex(idx, context: context)
+                      : null,
                 );
                 if (isLandscape) return tile;
                 return InteractiveViewer(minScale: 1.0, maxScale: 4.0, child: tile);
@@ -604,15 +961,18 @@ class _HandwrittenExtraScreenState extends State<HandwrittenExtraScreen> {
             },
           ),
         ),
-        bottomNavigationBar: _isAsmaScreen ? _buildAsmaAudioBar() : null,
+        bottomNavigationBar: _isAsmaScreen && _asmaCtrl != null ? _asmaCtrl!.buildBar(context) : null,
       ),
     );
   }
 }
 
-
 final Map<String, ImageProvider> _kExtraProviderCache = {};
 final Map<String, Future<ImageProvider?>> _kExtraFutureCache = {};
+
+ImageProvider _optimizedProvider(ImageProvider raw) {
+  return ResizeImage.resizeIfNeeded(1200, null, raw);
+}
 
 Future<ImageProvider?> _resolveExtraImageCached(String fileName) {
   final cached = _kExtraProviderCache[fileName];
@@ -621,14 +981,14 @@ Future<ImageProvider?> _resolveExtraImageCached(String fileName) {
     const cdnBase = 'https://cdn.jsdelivr.net/gh/itqan-tech-app/mushaf-alabad@main/assets/extras';
     const rawBase = 'https://raw.githubusercontent.com/itqan-tech-app/mushaf-alabad/main/assets/extras';
     if (kIsWeb) {
-      final p = NetworkImage('$cdnBase/$fileName');
+      final p = _optimizedProvider(NetworkImage('$cdnBase/$fileName'));
       _kExtraProviderCache[fileName] = p;
       return p;
     }
     final assetPath = 'assets/extras/$fileName';
     try {
       await rootBundle.load(assetPath);
-      final p = AssetImage(assetPath);
+      final p = _optimizedProvider(AssetImage(assetPath));
       _kExtraProviderCache[fileName] = p;
       return p;
     } catch (_) {}
@@ -638,7 +998,7 @@ Future<ImageProvider?> _resolveExtraImageCached(String fileName) {
     if (!await cacheDir.exists()) await cacheDir.create(recursive: true);
     final f = File('${cacheDir.path}/$fileName');
     if (await f.exists()) {
-      final p = FileImage(f);
+      final p = _optimizedProvider(FileImage(f));
       _kExtraProviderCache[fileName] = p;
       return p;
     }
@@ -647,7 +1007,7 @@ Future<ImageProvider?> _resolveExtraImageCached(String fileName) {
         final resp = await http.get(Uri.parse('$base/$fileName')).timeout(const Duration(seconds: 20));
         if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
           await f.writeAsBytes(resp.bodyBytes);
-          final p = FileImage(f);
+          final p = _optimizedProvider(FileImage(f));
           _kExtraProviderCache[fileName] = p;
           return p;
         }
@@ -674,11 +1034,16 @@ class _ExtraPageTile extends StatefulWidget {
   final ColorFilter? filter;
   final bool isNight;
   final bool fillScreen;
+  final int? activeAsmaIndex;
+  final ValueChanged<int>? onTapAsmaIndex;
+
   const _ExtraPageTile({
     required this.fileName,
     required this.filter,
     required this.isNight,
     this.fillScreen = true,
+    this.activeAsmaIndex,
+    this.onTapAsmaIndex,
   });
 
   @override
@@ -688,37 +1053,46 @@ class _ExtraPageTile extends StatefulWidget {
 class _ExtraPageTileState extends State<_ExtraPageTile> {
   int _retryTick = 0;
 
-  static const _cdnBase = 'https://cdn.jsdelivr.net/gh/itqan-tech-app/mushaf-alabad@main/assets/extras';
-  static const _rawBase = 'https://raw.githubusercontent.com/itqan-tech-app/mushaf-alabad/main/assets/extras';
-
-  Future<ImageProvider?> _resolve() async {
-    if (kIsWeb) return NetworkImage('$_cdnBase/${widget.fileName}');
-    final assetPath = 'assets/extras/${widget.fileName}';
-    try {
-      await rootBundle.load(assetPath);
-      return AssetImage(assetPath);
-    } catch (_) {}
-
-    final dir = await getApplicationDocumentsDirectory();
-    final cacheDir = Directory('${dir.path}/extras_cache');
-    if (!await cacheDir.exists()) await cacheDir.create(recursive: true);
-    final f = File('${cacheDir.path}/${widget.fileName}');
-    if (await f.exists()) return FileImage(f);
-
-    for (final base in [_cdnBase, _rawBase]) {
-      try {
-        final resp = await http.get(Uri.parse('$base/${widget.fileName}')).timeout(const Duration(seconds: 20));
-        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
-          await f.writeAsBytes(resp.bodyBytes);
-          return FileImage(f);
-        }
-      } catch (_) {}
+  Widget _renderProvider(BuildContext context, ImageProvider prov) {
+    if (_kUncroppedCoverFiles.contains(widget.fileName)) {
+      Widget coverImg = Image(image: prov, fit: BoxFit.contain, gaplessPlayback: true, filterQuality: FilterQuality.medium);
+      if (widget.filter != null) coverImg = ColorFiltered(colorFilter: widget.filter!, child: coverImg);
+      return Container(
+        color: widget.isNight ? const Color(0xFF0A0D0C) : const Color(0xFF080A09),
+        alignment: Alignment.center,
+        child: SizedBox.expand(child: coverImg),
+      );
     }
-    return null;
+    Widget img = Image(image: prov, fit: BoxFit.fill, gaplessPlayback: true, filterQuality: FilterQuality.medium);
+    if (widget.filter != null) img = ColorFiltered(colorFilter: widget.filter!, child: img);
+    final croppedExtra = _buildCroppedExtraWithLetterBadge(
+      img,
+      widget.fileName,
+      isNight: widget.isNight,
+      activeAsmaIndex: widget.activeAsmaIndex,
+      onTapAsmaIndex: widget.onTapAsmaIndex,
+    );
+    final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+    if (widget.fillScreen && !isLandscape) {
+      return SizedBox.expand(
+        child: FittedBox(fit: BoxFit.fill, child: croppedExtra),
+      );
+    }
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: SizedBox(
+        width: MediaQuery.of(context).size.width,
+        child: FittedBox(fit: BoxFit.fitWidth, child: croppedExtra),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    // قراءة متزامنة فورية من الكاش لمنع أي وميض أو شاشة تحميل عند التقليب
+    final syncProv = _kExtraProviderCache[widget.fileName];
+    if (syncProv != null) return _renderProvider(context, syncProv);
+
     return FutureBuilder<ImageProvider?>(
       key: ValueKey('${widget.fileName}_$_retryTick'),
       future: _resolveExtraImageCached(widget.fileName),
@@ -754,38 +1128,14 @@ class _ExtraPageTileState extends State<_ExtraPageTile> {
             ),
           );
         }
-        if (_kUncroppedCoverFiles.contains(widget.fileName)) {
-          Widget coverImg = Image(image: prov, fit: BoxFit.contain, gaplessPlayback: true, filterQuality: FilterQuality.medium);
-          if (widget.filter != null) coverImg = ColorFiltered(colorFilter: widget.filter!, child: coverImg);
-          return Container(
-            color: widget.isNight ? const Color(0xFF0A0D0C) : const Color(0xFF080A09),
-            alignment: Alignment.center,
-            child: SizedBox.expand(child: coverImg),
-          );
-        }
-        Widget img = Image(image: prov, fit: BoxFit.fill, gaplessPlayback: true, filterQuality: FilterQuality.medium);
-        if (widget.filter != null) img = ColorFiltered(colorFilter: widget.filter!, child: img);
-        final croppedExtra = _buildCroppedExtraWithLetterBadge(img, widget.fileName, isNight: widget.isNight);
-        final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
-        if (widget.fillScreen && !isLandscape) {
-          // ملء المساحة الآمنة تماماً على حدود الإطار المزخرف (دون فراغ أبيض ودون قص خلف أزرار النظام)
-          return SizedBox.expand(
-            child: FittedBox(fit: BoxFit.fill, child: croppedExtra),
-          );
-        }
-        return SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: SizedBox(
-            width: MediaQuery.of(context).size.width,
-            child: FittedBox(fit: BoxFit.fitWidth, child: croppedExtra),
-          ),
-        );
+        return _renderProvider(context, prov);
       },
     );
   }
 }
 
 /// بطاقة ملحق مخطوط تُعرض مباشرة بعد سورة الناس داخل قارئ المصحف بملء المساحة الآمنة على حدود الإطار مع الترقيم بالحروف (أ - ز)
+/// وتُظهر شريط صوت أسماء الله الحسنى والتظليل المتزامن تلقائياً على صفحة أسماء الله الحسنى (pdf_612.webp)
 class HandwrittenExtraPageCard extends StatefulWidget {
   final String fileName;
   final String title;
@@ -812,39 +1162,127 @@ class HandwrittenExtraPageCard extends StatefulWidget {
 
 class _HandwrittenExtraPageCardState extends State<HandwrittenExtraPageCard> {
   int _retryTick = 0;
+  _AsmaPlaybackController? _asmaCtrl;
 
-  static const _cdnBase = 'https://cdn.jsdelivr.net/gh/itqan-tech-app/mushaf-alabad@main/assets/extras';
-  static const _rawBase = 'https://raw.githubusercontent.com/itqan-tech-app/mushaf-alabad/main/assets/extras';
+  bool get _isAsmaPage => widget.fileName == 'pdf_612.webp';
 
-  Future<ImageProvider?> _resolve() async {
-    if (kIsWeb) return NetworkImage('$_cdnBase/${widget.fileName}');
-    final assetPath = 'assets/extras/${widget.fileName}';
-    try {
-      await rootBundle.load(assetPath);
-      return AssetImage(assetPath);
-    } catch (_) {}
-
-    final dir = await getApplicationDocumentsDirectory();
-    final cacheDir = Directory('${dir.path}/extras_cache');
-    if (!await cacheDir.exists()) await cacheDir.create(recursive: true);
-    final f = File('${cacheDir.path}/${widget.fileName}');
-    if (await f.exists()) return FileImage(f);
-
-    for (final base in [_cdnBase, _rawBase]) {
-      try {
-        final resp = await http.get(Uri.parse('$base/${widget.fileName}')).timeout(const Duration(seconds: 20));
-        if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
-          await f.writeAsBytes(resp.bodyBytes);
-          return FileImage(f);
-        }
-      } catch (_) {}
+  @override
+  void initState() {
+    super.initState();
+    if (_isAsmaPage) {
+      _asmaCtrl = _AsmaPlaybackController()..addListener(_onAsmaChanged);
     }
-    return null;
+  }
+
+  @override
+  void didUpdateWidget(covariant HandwrittenExtraPageCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.fileName != widget.fileName) {
+      if (_isAsmaPage && _asmaCtrl == null) {
+        _asmaCtrl = _AsmaPlaybackController()..addListener(_onAsmaChanged);
+      } else if (!_isAsmaPage && _asmaCtrl != null) {
+        _asmaCtrl?.removeListener(_onAsmaChanged);
+        _asmaCtrl?.dispose();
+        _asmaCtrl = null;
+      }
+    }
+  }
+
+  void _onAsmaChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _asmaCtrl?.removeListener(_onAsmaChanged);
+    _asmaCtrl?.dispose();
+    super.dispose();
+  }
+
+  Widget _renderProvider(BuildContext context, ImageProvider prov, double screenW) {
+    Widget img = Image(image: prov, fit: BoxFit.fill, gaplessPlayback: true, filterQuality: FilterQuality.medium);
+    if (widget.filter != null) img = ColorFiltered(colorFilter: widget.filter!, child: img);
+    final cropped = _buildCroppedExtraWithLetterBadge(
+      img,
+      widget.fileName,
+      isNight: widget.isNight,
+      activeAsmaIndex: _isAsmaPage ? _asmaCtrl?.activeNameIndex : null,
+      onTapAsmaIndex: _isAsmaPage && _asmaCtrl != null
+          ? (idx) => _asmaCtrl!.seekToNameIndex(idx, context: context)
+          : null,
+    );
+    final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+    if (widget.continuous) {
+      final pageWidget = isLandscape
+          ? SizedBox(width: screenW, child: FittedBox(fit: BoxFit.fitWidth, child: cropped))
+          : SizedBox(
+              width: screenW,
+              height: widget.continuousHeight ?? screenW * 1.4,
+              child: FittedBox(fit: BoxFit.fill, child: cropped),
+            );
+      if (_isAsmaPage && _asmaCtrl != null) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            pageWidget,
+            _asmaCtrl!.buildBar(context, compact: true),
+          ],
+        );
+      }
+      return pageWidget;
+    }
+    if (isLandscape) {
+      final scroll = SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: SizedBox(
+          width: screenW,
+          child: FittedBox(fit: BoxFit.fitWidth, child: cropped),
+        ),
+      );
+      if (_isAsmaPage && _asmaCtrl != null) {
+        return Column(
+          children: [
+            Expanded(child: scroll),
+            _asmaCtrl!.buildBar(context, compact: true),
+          ],
+        );
+      }
+      return scroll;
+    }
+    if (_isAsmaPage && _asmaCtrl != null) {
+      return Column(
+        children: [
+          Expanded(
+            child: SizedBox.expand(
+              child: FittedBox(fit: BoxFit.fill, child: cropped),
+            ),
+          ),
+          _asmaCtrl!.buildBar(context, compact: true),
+        ],
+      );
+    }
+    return SafeArea(
+      top: false,
+      bottom: true,
+      child: SizedBox.expand(
+        child: FittedBox(fit: BoxFit.fill, child: cropped),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final screenW = MediaQuery.of(context).size.width;
+    // قراءة متزامنة فورية من الكاش لمنع أي وميض أو دائرة تحميل أثناء التقليب السريع
+    final syncProv = _kExtraProviderCache[widget.fileName];
+    if (syncProv != null) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: _renderProvider(context, syncProv, screenW),
+      );
+    }
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: widget.onTap,
@@ -870,14 +1308,18 @@ class _HandwrittenExtraPageCardState extends State<HandwrittenExtraPageCard> {
                   children: [
                     Text(widget.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                     const SizedBox(height: 8),
-                    const Text('تعذر تحميل صفحة الملحق — تأكد من الاتصال ثم أعد المحاولة', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 13)),
+                    const Text(
+                      'تعذر تحميل صفحة الملحق — تأكد من الاتصال ثم أعد المحاولة',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.grey, fontSize: 13),
+                    ),
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
                       onPressed: () {
-                      _kExtraFutureCache.remove(widget.fileName);
-                      _kExtraProviderCache.remove(widget.fileName);
-                      setState(() => _retryTick++);
-                    },
+                        _kExtraFutureCache.remove(widget.fileName);
+                        _kExtraProviderCache.remove(widget.fileName);
+                        setState(() => _retryTick++);
+                      },
                       icon: const Icon(Icons.refresh, size: 18),
                       label: const Text('إعادة المحاولة'),
                     ),
@@ -886,39 +1328,7 @@ class _HandwrittenExtraPageCardState extends State<HandwrittenExtraPageCard> {
               ),
             );
           }
-          Widget img = Image(image: prov, fit: BoxFit.fill, gaplessPlayback: true, filterQuality: FilterQuality.medium);
-          if (widget.filter != null) img = ColorFiltered(colorFilter: widget.filter!, child: img);
-          final cropped = _buildCroppedExtraWithLetterBadge(img, widget.fileName, isNight: widget.isNight);
-          final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
-          if (widget.continuous) {
-            if (isLandscape) {
-              return SizedBox(
-                width: screenW,
-                child: FittedBox(fit: BoxFit.fitWidth, child: cropped),
-              );
-            }
-            return SizedBox(
-              width: screenW,
-              height: widget.continuousHeight ?? screenW * 1.4,
-              child: FittedBox(fit: BoxFit.fill, child: cropped),
-            );
-          }
-          if (isLandscape) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: SizedBox(
-                width: screenW,
-                child: FittedBox(fit: BoxFit.fitWidth, child: cropped),
-              ),
-            );
-          }
-          return SafeArea(
-            top: false,
-            bottom: true,
-            child: SizedBox.expand(
-              child: FittedBox(fit: BoxFit.fill, child: cropped),
-            ),
-          );
+          return _renderProvider(context, prov, screenW);
         },
       ),
     );

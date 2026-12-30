@@ -263,4 +263,16 @@ class NativeBridgeService {
       await _nativeChannel.invokeMethod('setAutoBrightnessEnabled', {'enabled': enabled});
     } catch (_) {}
   }
+
+  Future<bool> scheduleDailyReminders(List<Map<String, dynamic>> reminders) async {
+    if (kIsWeb) return false;
+    try {
+      final ok = await _nativeChannel.invokeMethod<bool>('scheduleDailyReminders', {
+        'reminders': reminders,
+      });
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

@@ -397,22 +397,25 @@ class PrayerTimesService {
   }
 }
 
+const String kAdhanCdnBase = 'https://cdn.jsdelivr.net/gh/itqan-tech-app/mushaf-alabad@main/assets/cdn_audio/adhan';
+const String kAdhanRawBase = 'https://raw.githubusercontent.com/itqan-tech-app/mushaf-alabad/main/assets/cdn_audio/adhan';
+
 const List<Map<String, String>> kAdhanMuezzins = [
-  {'id': 'default', 'name': 'تكبير خفيف مدمج (دون تحميل)', 'url': ''},
-  {'id': 'makkah', 'name': 'أذان المسجد الحرام — مكة المكرمة', 'url': 'https://cdn.aladhan.com/audio/adhans/a1.mp3'},
-  {'id': 'madinah', 'name': 'أذان المسجد النبوي — المدينة المنورة', 'url': 'https://cdn.aladhan.com/audio/adhans/a2.mp3'},
-  {'id': 'aqsa', 'name': 'أذان المسجد الأقصى المبارك', 'url': 'https://cdn.aladhan.com/audio/adhans/a3.mp3'},
-  {'id': 'mishary', 'name': 'الشيخ مشاري راشد العفاسي', 'url': 'https://cdn.aladhan.com/audio/adhans/a4.mp3'},
-  {'id': 'egypt_refaat', 'name': 'الشيخ محمد رفعت — أذان مصر', 'url': 'https://cdn.aladhan.com/audio/adhans/a5.mp3'},
-  {'id': 'qatami', 'name': 'الشيخ ناصر القطامي', 'url': 'https://cdn.aladhan.com/audio/adhans/a6.mp3'},
-  {'id': 'abdulbasit', 'name': 'الشيخ عبد الباسط عبد الصمد', 'url': 'https://cdn.aladhan.com/audio/adhans/a7.mp3'},
-  {'id': 'husary', 'name': 'الشيخ محمود خليل الحصري', 'url': 'https://cdn.aladhan.com/audio/adhans/a8.mp3'},
-  {'id': 'mansour', 'name': 'الشيخ منصور الزهراني', 'url': 'https://cdn.aladhan.com/audio/adhans/a9.mp3'},
-  {'id': 'ali_mulla', 'name': 'الشيخ علي أحمد ملا — الحرم المكي', 'url': 'https://cdn.aladhan.com/audio/adhans/a10.mp3'},
-  {'id': 'makkah_fajr', 'name': 'أذان الفجر — مكة المكرمة', 'url': 'https://www.islamcan.com/audio/adhan/azan1.mp3'},
-  {'id': 'madinah_classic', 'name': 'أذان المدينة المنورة الكلاسيكي', 'url': 'https://www.islamcan.com/audio/adhan/azan2.mp3'},
-  {'id': 'hijazi', 'name': 'الأذان الحجازي التراثي', 'url': 'https://www.islamcan.com/audio/adhan/azan3.mp3'},
-  {'id': 'shami', 'name': 'الأذان الشامي الهادئ', 'url': 'https://www.islamcan.com/audio/adhan/azan4.mp3'},
-  {'id': 'turkish', 'name': 'الأذان التركي العثماني', 'url': 'https://www.islamcan.com/audio/adhan/azan5.mp3'},
-  {'id': 'bosnian', 'name': 'أذان خاشع هادئ (تراثي)', 'url': 'https://www.islamcan.com/audio/adhan/azan7.mp3'},
+  {'id': 'default', 'name': 'تكبير خفيف مدمج (دون تحميل)', 'url': '', 'cdn': ''},
+  {'id': 'makkah', 'name': 'أذان المسجد الحرام — مكة المكرمة', 'cdn': '$kAdhanCdnBase/makkah.mp3', 'url': 'https://cdn.aladhan.com/audio/adhans/a1.mp3'},
+  {'id': 'madinah', 'name': 'أذان المسجد النبوي — المدينة المنورة', 'cdn': '$kAdhanCdnBase/madinah.mp3', 'url': 'https://cdn.aladhan.com/audio/adhans/a2.mp3'},
+  {'id': 'aqsa', 'name': 'أذان المسجد الأقصى المبارك', 'cdn': '$kAdhanCdnBase/aqsa.mp3', 'url': 'https://cdn.aladhan.com/audio/adhans/a3.mp3'},
+  {'id': 'mishary', 'name': 'الشيخ مشاري راشد العفاسي', 'cdn': '$kAdhanCdnBase/mishary.mp3', 'url': 'https://cdn.aladhan.com/audio/adhans/a4.mp3'},
+  {'id': 'egypt_refaat', 'name': 'الشيخ محمد رفعت — أذان مصر', 'cdn': '$kAdhanCdnBase/egypt_refaat.mp3', 'url': 'https://cdn.aladhan.com/audio/adhans/a5.mp3'},
+  {'id': 'qatami', 'name': 'الشيخ ناصر القطامي', 'cdn': '$kAdhanCdnBase/qatami.mp3', 'url': 'https://cdn.aladhan.com/audio/adhans/a6.mp3'},
+  {'id': 'abdulbasit', 'name': 'الشيخ عبد الباسط عبد الصمد', 'cdn': '$kAdhanCdnBase/abdulbasit.mp3', 'url': 'https://cdn.aladhan.com/audio/adhans/a7.mp3'},
+  {'id': 'husary', 'name': 'الشيخ محمود خليل الحصري', 'cdn': '$kAdhanCdnBase/husary.mp3', 'url': 'https://cdn.aladhan.com/audio/adhans/a8.mp3'},
+  {'id': 'mansour', 'name': 'الشيخ منصور الزهراني', 'cdn': '$kAdhanCdnBase/mansour.mp3', 'url': 'https://cdn.aladhan.com/audio/adhans/a9.mp3'},
+  {'id': 'ali_mulla', 'name': 'الشيخ علي أحمد ملا — الحرم المكي', 'cdn': '$kAdhanCdnBase/ali_mulla.mp3', 'url': 'https://cdn.aladhan.com/audio/adhans/a10.mp3'},
+  {'id': 'makkah_fajr', 'name': 'أذان الفجر — مكة المكرمة', 'cdn': '$kAdhanCdnBase/makkah_fajr.mp3', 'url': 'https://www.islamcan.com/audio/adhan/azan1.mp3'},
+  {'id': 'madinah_classic', 'name': 'أذان المدينة المنورة الكلاسيكي', 'cdn': '$kAdhanCdnBase/madinah_classic.mp3', 'url': 'https://www.islamcan.com/audio/adhan/azan2.mp3'},
+  {'id': 'hijazi', 'name': 'الأذان الحجازي التراثي', 'cdn': '$kAdhanCdnBase/hijazi.mp3', 'url': 'https://www.islamcan.com/audio/adhan/azan3.mp3'},
+  {'id': 'shami', 'name': 'الأذان الشامي الهادئ', 'cdn': '$kAdhanCdnBase/shami.mp3', 'url': 'https://www.islamcan.com/audio/adhan/azan4.mp3'},
+  {'id': 'turkish', 'name': 'الأذان التركي العثماني', 'cdn': '$kAdhanCdnBase/turkish.mp3', 'url': 'https://www.islamcan.com/audio/adhan/azan5.mp3'},
+  {'id': 'bosnian', 'name': 'أذان خاشع هادئ (تراثي)', 'cdn': '$kAdhanCdnBase/bosnian.mp3', 'url': 'https://www.islamcan.com/audio/adhan/azan7.mp3'},
 ];

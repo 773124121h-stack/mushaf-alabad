@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -27,6 +29,8 @@ import '../services/backup_service.dart';
 import '../services/prayer_times_service.dart';
 import 'daily_provision_screen.dart';
 import 'ayah_card_sheet.dart';
+import 'notifications_hub_screen.dart';
+import 'settings_screen.dart';
 
 class MushafScreen extends StatefulWidget {
   const MushafScreen({super.key});
@@ -430,6 +434,115 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       if (mounted) PageImageService.instance.precacheAdjacentPages(context, _currentPage);
     });
     _scheduleBarsAutoHide();
+    _checkAppUpdateSilently();
+  }
+
+  Future<void> _checkAppUpdateSilently() async {
+    try {
+      final now = DateTime.now();
+      final dayKey = '${now.year}-${now.month}-${now.day}';
+      final lastDay = await _storage.getLastUpdateCheckDay();
+      if (lastDay == dayKey) return;
+      await _storage.saveLastUpdateCheckDay(dayKey);
+      final resp = await http.get(Uri.parse(kVersionCheckUrl)).timeout(const Duration(seconds: 6));
+      if (resp.statusCode != 200 || !mounted) return;
+      final map = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+      final remoteBuild = int.tryParse('${map['build_number'] ?? 0}') ?? 0;
+      final remoteVer = '${map['version'] ?? ''}'.trim();
+      if (remoteBuild > kCurrentAppBuildNumber && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 6),
+            content: Text('يتوفر إصدار أحدث من مصحف العابد ($remoteVer — بناء $remoteBuild)'),
+            action: SnackBarAction(
+              label: 'تحديث',
+              textColor: const Color(0xFFE5C158),
+              onPressed: () {
+                if (mounted) _openSettingsScreen();
+              },
+            ),
+          ),
+        );
+      }
+    } catch (_) {}
+  }
+
+  void _openNotificationsHub() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => NotificationsHubScreen(
+          readingTheme: _readingTheme,
+          currentPage: _currentPage,
+        ),
+      ),
+    );
+  }
+
+  void _openSettingsScreen() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SettingsScreen(
+          readingTheme: _readingTheme,
+          onOpenBackupRestore: _openBackupRestoreDialog,
+          onOpenUsageGuide: _openUsageGuideSheet,
+          onResetDisplayDefaults: _resetDisplayDefaults,
+          onResetHints: _resetAllHints,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _resetDisplayDefaults() async {
+    setState(() {
+      _readingTheme = 'day';
+      _brightness = 1.0;
+      _scrollMode = 'horizontal';
+      _showSideRibbon = true;
+      _landscapeReading = false;
+      _hideStatusBar = false;
+      _splitTafsirMode = false;
+      _volumeKeysPageTurn = false;
+      _quickTitleJump = false;
+      _pinchZoomEnabled = false;
+      _touchLockEnabled = false;
+      _touchLockedNow = false;
+      _keepScreenTimeout15 = false;
+      _autoNightBySunset = false;
+      _contextualSuggestionsEnabled = false;
+      _autoBrightnessEnabled = false;
+    });
+    await _storage.saveReadingTheme('day');
+    await _storage.saveBrightness(1.0);
+    await _storage.saveScrollMode('horizontal');
+    await _storage.saveShowRibbon(true);
+    await _storage.saveLandscapeReading(false);
+    await _storage.saveHideStatusBar(false);
+    await _storage.saveSplitTafsirMode(false);
+    await _storage.saveVolumeKeysPageTurn(false);
+    await _storage.saveQuickTitleJump(false);
+    await _storage.savePinchZoomEnabled(false);
+    await _storage.saveTouchLockEnabled(false);
+    await _storage.saveKeepScreenTimeout15(false);
+    await _storage.saveAutoNightBySunset(false);
+    await _storage.saveContextualSuggestionsEnabled(false);
+    await _storage.saveAutoBrightnessEnabled(false);
+    _applyOrientation(false);
+    _applySystemStatusBar(false);
+    NativeBridgeService.instance.setVolumeKeysEnabled(false);
+    NativeBridgeService.instance.setAutoBrightnessEnabled(false);
+  }
+
+  Future<void> _resetAllHints() async {
+    await _storage.saveSkipAllHints(false);
+    await _storage.resetAllHints();
+    if (mounted) {
+      setState(() {
+        _skipAllHints = false;
+        _seenHints = {};
+      });
+    }
   }
 
   void _loadPageMeta(int page) {
@@ -2384,6 +2497,18 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     String q = '';
     int searchMode = initialMode.clamp(0, 2); // 0=نص الآيات, 1=بالمعنى والتفسير, 2=الفهرس الموضوعي
     QuranTopic? selectedTopic;
+    List<String> searchHistory = [];
+    bool historyLoaded = false;
+    const List<String> popularSuggestions = [
+      'آية الكرسي',
+      'سورة الكهف',
+      'الرزق',
+      'الصبر',
+      'بر الوالدين',
+      'التوبة',
+      'السكينة',
+      'الدعاء',
+    ];
 
     showModalBottomSheet(
       context: context,
@@ -2483,9 +2608,61 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
             }
           }
 
+          if (!historyLoaded) {
+            historyLoaded = true;
+            _storage.getSearchHistory().then((h) {
+              if (ctx.mounted) setS(() => searchHistory = h);
+            });
+          }
           if (startVoiceImmediately && !voiceInitStarted) {
             voiceInitStarted = true;
             Future.microtask(toggleVoice);
+          }
+
+          void recordQueryToHistory(String raw) {
+            final clean = raw.trim();
+            if (clean.length < 2) return;
+            _storage.addSearchHistory(clean).then((_) {
+              _storage.getSearchHistory().then((h) {
+                if (ctx.mounted) setS(() => searchHistory = h);
+              });
+            });
+          }
+
+          // اقتراحات الإكمال التلقائي الفورية (تظهر من أول حرفين: سجل البحث السابق أولاً ثم السور والمواضيع)
+          final List<({String text, bool isHistory, bool isSurah})> autoSuggestions = [];
+          final String qTrim = q.trim();
+          final String qNormSug = QuranDataService.normalizeVoiceQuery(qTrim);
+          if (searchMode != 2 && qNormSug.isNotEmpty) {
+            final seen = <String>{};
+            for (final h in searchHistory) {
+              final hn = QuranDataService.normalizeVoiceQuery(h);
+              if (hn.contains(qNormSug) && hn != qNormSug && seen.add(h)) {
+                autoSuggestions.add((text: h, isHistory: true, isSurah: false));
+                if (autoSuggestions.length >= 4) break;
+              }
+            }
+            if (autoSuggestions.length < 6) {
+              for (final s in kSurahs) {
+                final sn = QuranDataService.normalizeVoiceQuery(s.name);
+                if (sn.startsWith(qNormSug) || sn.contains(qNormSug)) {
+                  final label = 'سورة ${s.name}';
+                  if (seen.add(label)) {
+                    autoSuggestions.add((text: s.name, isHistory: false, isSurah: true));
+                    if (autoSuggestions.length >= 6) break;
+                  }
+                }
+              }
+            }
+            if (autoSuggestions.length < 6) {
+              for (final t in kQuranTopics) {
+                final tn = QuranDataService.normalizeVoiceQuery(t.title);
+                if (tn.contains(qNormSug) && seen.add(t.title)) {
+                  autoSuggestions.add((text: t.title, isHistory: false, isSurah: false));
+                  if (autoSuggestions.length >= 6) break;
+                }
+              }
+            }
           }
 
           final matchedSurahs = searchMode == 0 ? _matchSurahsByVoiceOrText(q) : const <SurahInfo>[];
@@ -2506,7 +2683,10 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
 
           return Directionality(
             textDirection: TextDirection.rtl,
-            child: Padding(
+            child: SafeArea(
+              top: false,
+              bottom: true,
+              child: Padding(
               padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
               child: SizedBox(
                 height: MediaQuery.of(ctx).size.height * 0.86,
@@ -2587,7 +2767,10 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                               controller: ctrl,
                               autofocus: !startVoiceImmediately && initialMode == 0 && searchMode == 0 && q.isEmpty,
                               textInputAction: TextInputAction.search,
-                              onSubmitted: (_) => FocusScope.of(ctx).unfocus(),
+                              onSubmitted: (val) {
+                                recordQueryToHistory(val);
+                                FocusScope.of(ctx).unfocus();
+                              },
                               decoration: InputDecoration(
                                 hintText: searchMode == 1
                                     ? 'ابحث بالمعنى أو الموضوع (الرزق، الصبر، بر الوالدين...)'
@@ -2647,6 +2830,119 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                         ],
                       ),
                     ),
+                    if (autoSuggestions.isNotEmpty)
+                      SizedBox(
+                        height: 40,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                          itemCount: autoSuggestions.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 6),
+                          itemBuilder: (_, i) {
+                            final sug = autoSuggestions[i];
+                            return ActionChip(
+                              visualDensity: VisualDensity.compact,
+                              backgroundColor: sug.isHistory ? const Color(0x22D4AF37) : const Color(0x140B3B2E),
+                              avatar: Icon(
+                                sug.isHistory
+                                    ? Icons.history
+                                    : (sug.isSurah ? Icons.menu_book : Icons.auto_awesome),
+                                size: 15,
+                                color: const Color(0xFF0B3B2E),
+                              ),
+                              label: Text(
+                                sug.isSurah ? 'سورة ${sug.text}' : sug.text,
+                                style: const TextStyle(fontSize: 12, color: Color(0xFF0B3B2E), fontWeight: FontWeight.w600),
+                              ),
+                              onPressed: () {
+                                ctrl.text = sug.text;
+                                ctrl.selection = TextSelection.fromPosition(TextPosition(offset: sug.text.length));
+                                recordQueryToHistory(sug.text);
+                                setS(() => q = sug.text);
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                    if (searchMode != 2 && qTrim.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (searchHistory.isNotEmpty) ...[
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Row(
+                                    children: [
+                                      Icon(Icons.history, size: 15, color: Color(0xFF0B3B2E)),
+                                      SizedBox(width: 4),
+                                      Text('عمليات البحث السابقة', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0B3B2E))),
+                                    ],
+                                  ),
+                                  TextButton(
+                                    style: TextButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
+                                      minimumSize: const Size(0, 26),
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    onPressed: () async {
+                                      await _storage.clearSearchHistory();
+                                      if (ctx.mounted) setS(() => searchHistory = []);
+                                    },
+                                    child: const Text('مسح السجل', style: TextStyle(fontSize: 11.5, color: Colors.redAccent)),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: searchHistory.map((item) {
+                                  return InputChip(
+                                    visualDensity: VisualDensity.compact,
+                                    backgroundColor: const Color(0x18D4AF37),
+                                    label: Text(item, style: const TextStyle(fontSize: 12, color: Color(0xFF0B3B2E))),
+                                    onPressed: () {
+                                      ctrl.text = item;
+                                      ctrl.selection = TextSelection.fromPosition(TextPosition(offset: item.length));
+                                      recordQueryToHistory(item);
+                                      setS(() => q = item);
+                                    },
+                                    onDeleted: () async {
+                                      await _storage.removeSearchHistory(item);
+                                      final updated = await _storage.getSearchHistory();
+                                      if (ctx.mounted) setS(() => searchHistory = updated);
+                                    },
+                                    deleteIconColor: Colors.black45,
+                                  );
+                                }).toList(),
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                            const Text('مقترحات سريعة:', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.black54)),
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: popularSuggestions.map((sug) {
+                                return ActionChip(
+                                  visualDensity: VisualDensity.compact,
+                                  backgroundColor: const Color(0x100B3B2E),
+                                  label: Text(sug, style: const TextStyle(fontSize: 11.5, color: Color(0xFF0B3B2E))),
+                                  onPressed: () {
+                                    ctrl.text = sug;
+                                    ctrl.selection = TextSelection.fromPosition(TextPosition(offset: sug.length));
+                                    recordQueryToHistory(sug);
+                                    setS(() => q = sug);
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ),
+                      ),
                     if (matchedTopics.isNotEmpty)
                       Container(
                         width: double.infinity,
@@ -2685,6 +2981,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                               label: Text('سورة ${s.name} (ص ${s.startPage})',
                                   style: const TextStyle(color: Colors.white, fontSize: 12)),
                               onPressed: () {
+                                recordQueryToHistory(q.trim().isNotEmpty ? q.trim() : s.name);
                                 speech.stop();
                                 Navigator.pop(ctx);
                                 _goToPage(s.startPage);
@@ -2850,6 +3147,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                                             onPressed: () => _openCopyAyahDialog(a),
                                           ),
                                           onTap: () {
+                                            recordQueryToHistory(q);
                                             speech.stop();
                                             Navigator.pop(ctx);
                                             _goToPage(a.page);
@@ -2884,6 +3182,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                                             onPressed: () => _openCopyAyahDialog(a),
                                           ),
                                           onTap: () {
+                                            recordQueryToHistory(q);
                                             speech.stop();
                                             Navigator.pop(ctx);
                                             _goToPage(a.page);
@@ -2897,6 +3196,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                     ),
                   ],
                 ),
+              ),
               ),
             ),
           );
@@ -5027,14 +5327,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                       _openHifzRangeRepeatSheet();
                     },
                   ),
-                  _DrawerTile(
-                    icon: Icons.notifications_active_outlined,
-                    title: 'تذكير الورد اليومي والجمعة (اختياري)',
-                    onTap: () {
-                      Navigator.pop(context);
-                      _openWirdReminderDialog();
-                    },
-                  ),
+
                 ],
               ),
             ),
@@ -5102,45 +5395,32 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               ),
             ),
 
-            // ── 5. المشاركة والدعم والنسخ الاحتياطي ──
-            Theme(
-              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-              child: ExpansionTile(
-                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-                childrenPadding: const EdgeInsets.only(right: 12, bottom: 4),
-                leading: const Icon(Icons.support_agent_outlined, color: Color(0xFFE5C158), size: 20),
-                iconColor: const Color(0xFFE5C158),
-                collapsedIconColor: const Color(0xFFE5C158),
-                title: const Text('المشاركة والدعم والنسخ الاحتياطي', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
-                children: [
-                  _DrawerTile(
-                    icon: Icons.volunteer_activism_outlined,
-                    title: 'شارك التطبيق كصدقة جارية',
-                    onTap: () {
-                      Navigator.pop(context);
-                      Share.share(
-                        'تطبيق «مصحف العابد» — المصحف الشريف مخطوطاً 100% بخط اليد بالرسم العثماني، مع التلاوة والتفسير والزاد اليومي مجاناً وبدون إعلانات:\nhttps://itqan-tech.netlify.app',
-                      );
-                    },
-                  ),
-                  _DrawerTile(
-                    icon: Icons.backup_outlined,
-                    title: 'النسخ الاحتياطي والاستعادة',
-                    onTap: () {
-                      Navigator.pop(context);
-                      _openBackupRestoreDialog();
-                    },
-                  ),
-                  _DrawerTile(
-                    icon: Icons.help_outline,
-                    title: 'تعليمات الاستخدام والمساعدة',
-                    onTap: () {
-                      Navigator.pop(context);
-                      _openUsageGuideSheet();
-                    },
-                  ),
-                ],
-              ),
+            const Divider(color: Color(0x33D4AF37), height: 18, indent: 12, endIndent: 12),
+            // ── 5. التنبيهات والتذكيرات (شاشة موحّدة هادئة — جميعها مغلقة افتراضياً) ──
+            ListTile(
+              dense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+              leading: const Icon(Icons.notifications_active_outlined, color: Color(0xFFE5C158), size: 22),
+              title: const Text('التنبيهات والتذكيرات', style: TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.bold)),
+              subtitle: const Text('الأذان، الورد اليومي، الكهف، الأذكار، الصيام', style: TextStyle(color: Colors.white70, fontSize: 11)),
+              trailing: const Icon(Icons.chevron_left, color: Color(0xFFE5C158), size: 20),
+              onTap: () {
+                Navigator.pop(context);
+                _openNotificationsHub();
+              },
+            ),
+            // ── 6. الإعدادات (إعدادات لمرة واحدة: التخزين، التحديثات، النسخ الاحتياطي، حول التطبيق) ──
+            ListTile(
+              dense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+              leading: const Icon(Icons.settings_outlined, color: Color(0xFFE5C158), size: 22),
+              title: const Text('الإعدادات', style: TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.bold)),
+              subtitle: const Text('إدارة التخزين، التحديثات، النسخ الاحتياطي، حول التطبيق', style: TextStyle(color: Colors.white70, fontSize: 11)),
+              trailing: const Icon(Icons.chevron_left, color: Color(0xFFE5C158), size: 20),
+              onTap: () {
+                Navigator.pop(context);
+                _openSettingsScreen();
+              },
             ),
             const SizedBox(height: 12),
           ],
