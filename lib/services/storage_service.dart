@@ -650,6 +650,7 @@ class StorageService {
 
   static const _kAdhanVolume = 'adhan_volume_v1';
   static const _kAdhanVibrate = 'adhan_vibrate_v1';
+  static const _kAdhanFadeIn = 'adhan_fade_in_v1';
   static const _kPrayerOffsets = 'prayer_offsets_v1';
   static const _kAutoNightSunset = 'opt_auto_night_sunset';
   static const _kContextHints = 'opt_contextual_suggestions';
@@ -661,6 +662,9 @@ class StorageService {
 
   Future<bool> getAdhanVibrate() async => (await SharedPreferences.getInstance()).getBool(_kAdhanVibrate) ?? true;
   Future<void> saveAdhanVibrate(bool v) async => (await SharedPreferences.getInstance()).setBool(_kAdhanVibrate, v);
+
+  Future<bool> getAdhanFadeIn() async => (await SharedPreferences.getInstance()).getBool(_kAdhanFadeIn) ?? false;
+  Future<void> saveAdhanFadeIn(bool v) async => (await SharedPreferences.getInstance()).setBool(_kAdhanFadeIn, v);
 
   Future<Map<String, int>> getPrayerOffsets() async {
     final raw = (await SharedPreferences.getInstance()).getString(_kPrayerOffsets);

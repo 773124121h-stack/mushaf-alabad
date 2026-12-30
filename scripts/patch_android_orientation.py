@@ -31,7 +31,9 @@ main_activity_kt = f"""{pkg_line}
 import android.Manifest
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -84,6 +86,23 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
     private var autoBrightnessEnabled: Boolean = false
     private var lightListening: Boolean = false
     private var bgWakeLock: PowerManager.WakeLock? = null
+    private val bgAudioDismissHandler = Handler(Looper.getMainLooper())
+    private var bgAudioDismissRunnable: Runnable? = null
+    private var bgAudioReceiverRegistered: Boolean = false
+    private val bgAudioDynamicReceiver = object : BroadcastReceiver() {{
+        override fun onReceive(context: Context?, intent: Intent?) {{
+            val act = intent?.action ?: return
+            if (act == BgAudioControlReceiver.ACTION_TOGGLE) {{
+                dispatchBgAudioActionFromReceiver("toggle")
+            }} else if (act == BgAudioControlReceiver.ACTION_STOP) {{
+                dispatchBgAudioActionFromReceiver("stop")
+                cancelBgAudioDismissTimer()
+                releaseBgWakeLock()
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+                nm?.cancel(7720)
+            }}
+        }}
+    }}
 
     private var pendingLocationResult: MethodChannel.Result? = null
     private val REQ_LOCATION = 4011
@@ -94,10 +113,30 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
         activeInstance = this
         extractWirdPage(intent)
         extractShortcut(intent)
+        try {{
+            val filter = IntentFilter().apply {{
+                addAction(BgAudioControlReceiver.ACTION_TOGGLE)
+                addAction(BgAudioControlReceiver.ACTION_STOP)
+            }}
+            if (Build.VERSION.SDK_INT >= 33) {{
+                registerReceiver(bgAudioDynamicReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            }} else {{
+                @Suppress("DEPRECATION")
+                registerReceiver(bgAudioDynamicReceiver, filter)
+            }}
+            bgAudioReceiverRegistered = true
+        }} catch (_: Exception) {{}}
     }}
 
     override fun onDestroy() {{
+        cancelBgAudioDismissTimer()
         releaseBgWakeLock()
+        if (bgAudioReceiverRegistered) {{
+            try {{
+                unregisterReceiver(bgAudioDynamicReceiver)
+            }} catch (_: Exception) {{}}
+            bgAudioReceiverRegistered = false
+        }}
         if (activeInstance == this) activeInstance = null
         super.onDestroy()
     }}
@@ -198,13 +237,14 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
                     val audioPath = call.argument<String>("audioPath") ?: ""
                     val volume = (call.argument<Double>("volume") ?: 0.85).toFloat().coerceIn(0f, 1f)
                     val vibrate = call.argument<Boolean>("vibrate") ?: true
+                    val fadeIn = call.argument<Boolean>("fadeIn") ?: false
                     if (enabled && Build.VERSION.SDK_INT >= 33) {{
                         if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                             != PackageManager.PERMISSION_GRANTED) {{
                             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
                         }}
                     }}
-                    AdhanAlarmReceiver.scheduleAll(this, enabled, prayers, durationSec, audioPath, volume, vibrate)
+                    AdhanAlarmReceiver.scheduleAll(this, enabled, prayers, durationSec, audioPath, volume, vibrate, fadeIn)
                     result.success(true)
                 }}
                 "stopAdhanNow" -> {{
@@ -483,15 +523,31 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
         }} catch (_: Exception) {{}}
     }}
 
+    private fun cancelBgAudioDismissTimer() {{
+        bgAudioDismissRunnable?.let {{ bgAudioDismissHandler.removeCallbacks(it) }}
+        bgAudioDismissRunnable = null
+    }}
+
     private fun updateBackgroundAudioNotif(show: Boolean, title: String, subtitle: String, isPlaying: Boolean) {{
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
         val chId = "mushaf_bg_audio"
+        cancelBgAudioDismissTimer()
         if (!show) {{
             releaseBgWakeLock()
             nm.cancel(7720)
             return
         }}
-        if (isPlaying) acquireBgWakeLock() else releaseBgWakeLock()
+        if (isPlaying) {{
+            acquireBgWakeLock()
+        }} else {{
+            releaseBgWakeLock()
+            val r = Runnable {{
+                releaseBgWakeLock()
+                nm.cancel(7720)
+            }}
+            bgAudioDismissRunnable = r
+            bgAudioDismissHandler.postDelayed(r, 3 * 60 * 1000L)
+        }}
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
             val ch = android.app.NotificationChannel(chId, "تلاوة مصحف العابد", android.app.NotificationManager.IMPORTANCE_LOW)
             ch.lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
@@ -504,15 +560,15 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
             this, 7721, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val toggleIntent = Intent(this, BgAudioControlReceiver::class.java).apply {{
-            action = BgAudioControlReceiver.ACTION_TOGGLE
+        val toggleIntent = Intent(BgAudioControlReceiver.ACTION_TOGGLE).apply {{
+            setPackage(packageName)
         }}
         val togglePi = PendingIntent.getBroadcast(
             this, 7722, toggleIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val stopIntent = Intent(this, BgAudioControlReceiver::class.java).apply {{
-            action = BgAudioControlReceiver.ACTION_STOP
+        val stopIntent = Intent(BgAudioControlReceiver.ACTION_STOP).apply {{
+            setPackage(packageName)
         }}
         val stopPi = PendingIntent.getBroadcast(
             this, 7723, stopIntent,
@@ -1159,11 +1215,14 @@ class AdhanAlarmReceiver : BroadcastReceiver() {{
         private var mediaPlayer: MediaPlayer? = null
         private val stopHandler = Handler(Looper.getMainLooper())
         private var stopRunnable: Runnable? = null
+        private var fadeRunnable: Runnable? = null
 
         fun stopActivePlayback(context: Context) {{
             try {{
                 stopRunnable?.let {{ stopHandler.removeCallbacks(it) }}
                 stopRunnable = null
+                fadeRunnable?.let {{ stopHandler.removeCallbacks(it) }}
+                fadeRunnable = null
                 mediaPlayer?.let {{
                     if (it.isPlaying) it.stop()
                     it.release()
@@ -1181,7 +1240,8 @@ class AdhanAlarmReceiver : BroadcastReceiver() {{
             durationSec: Int,
             audioPath: String,
             volume: Float = 0.85f,
-            vibrate: Boolean = true
+            vibrate: Boolean = true,
+            fadeIn: Boolean = false
         ) {{
             val prefs = context.getSharedPreferences("mushaf_adhan_prefs", Context.MODE_PRIVATE)
             val arr = JSONArray()
@@ -1199,6 +1259,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {{
                 .putString("audio_path", audioPath)
                 .putFloat("volume", volume.coerceIn(0f, 1f))
                 .putBoolean("vibrate", vibrate)
+                .putBoolean("fade_in", fadeIn)
                 .putString("prayers_json", arr.toString())
                 .apply()
 
@@ -1223,6 +1284,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {{
             val audioPath = prefs.getString("audio_path", "") ?: ""
             val volume = prefs.getFloat("volume", 0.85f).coerceIn(0f, 1f)
             val vibrate = prefs.getBoolean("vibrate", true)
+            val fadeIn = prefs.getBoolean("fade_in", false)
             val raw = prefs.getString("prayers_json", "[]") ?: "[]"
             val now = Calendar.getInstance()
             try {{
@@ -1248,6 +1310,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {{
                         putExtra("audio_path", audioPath)
                         putExtra("volume", volume)
                         putExtra("vibrate", vibrate)
+                        putExtra("fade_in", fadeIn)
                     }}
                     val pi = PendingIntent.getBroadcast(
                         context, 8100 + idx, intent,
@@ -1280,6 +1343,7 @@ class AdhanAlarmReceiver : BroadcastReceiver() {{
         val audioPath = intent.getStringExtra("audio_path") ?: ""
         val volume = intent.getFloatExtra("volume", 0.85f).coerceIn(0f, 1f)
         val vibrate = intent.getBooleanExtra("vibrate", true)
+        val fadeIn = intent.getBooleanExtra("fade_in", false)
 
         stopActivePlayback(context)
         if (vibrate) {{
@@ -1353,11 +1417,33 @@ class AdhanAlarmReceiver : BroadcastReceiver() {{
                         mp.setDataSource(context, uri)
                     }}
                 }}
-                mp.setVolume(volume, volume)
+                val initialVol = if (fadeIn) (volume * 0.10f).coerceAtLeast(0.05f) else volume
+                mp.setVolume(initialVol, initialVol)
                 mp.setOnCompletionListener {{ stopActivePlayback(context) }}
                 mp.prepare()
                 mp.start()
                 mediaPlayer = mp
+                if (fadeIn && volume > initialVol) {{
+                    val totalSteps = 24
+                    var step = 1
+                    val fader = object : Runnable {{
+                        override fun run() {{
+                            val player = mediaPlayer ?: return
+                            try {{
+                                if (!player.isPlaying) return
+                                val frac = step.toFloat() / totalSteps.toFloat()
+                                val cur = initialVol + (volume - initialVol) * frac
+                                player.setVolume(cur, cur)
+                                step++
+                                if (step <= totalSteps) {{
+                                    stopHandler.postDelayed(this, 500L)
+                                }}
+                            }} catch (_: Exception) {{}}
+                        }}
+                    }}
+                    fadeRunnable = fader
+                    stopHandler.postDelayed(fader, 500L)
+                }}
                 if (durationSec > 0) {{
                     val r = Runnable {{ stopActivePlayback(context) }}
                     stopRunnable = r

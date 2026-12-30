@@ -185,10 +185,27 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
         NativeBridgeService.instance.setBackgroundAudioNotification(show: false, title: '', subtitle: '', isPlaying: false);
       } else if (action == 'toggle') {
         if (_isPlaying) {
+          final s = surahForPage(_currentPage);
           if (_audio.player.state.name == 'playing') {
             await _audio.player.pause();
+            if (_backgroundAudioEnabled) {
+              NativeBridgeService.instance.setBackgroundAudioNotification(
+                show: true,
+                title: 'مصحف العابد — سورة ${s.name}',
+                subtitle: 'التلاوة متوقفة مؤقتاً • صفحة $_currentPage',
+                isPlaying: false,
+              );
+            }
           } else {
             await _audio.player.resume();
+            if (_backgroundAudioEnabled) {
+              NativeBridgeService.instance.setBackgroundAudioNotification(
+                show: true,
+                title: 'مصحف العابد — سورة ${s.name}',
+                subtitle: 'التلاوة الصوتية قيد التشغيل • صفحة $_currentPage',
+                isPlaying: true,
+              );
+            }
           }
         } else {
           await _togglePlayPage();
@@ -4462,7 +4479,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               ],
             ),
             const Divider(color: Color(0x33FFFFFF)),
-            // ── الأكثر استخداماً يومياً (3 أزرار هادئة) ──
+            // ── الأكثر استخداماً يومياً ──
             _DrawerTile(
               icon: Icons.bookmark_added,
               title: _khatmahPage > 0 ? 'موضع الختمة (ص $_khatmahPage)' : 'حفظ موضع الختمة (ص $_currentPage)',
@@ -4487,146 +4504,90 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 _openDailyProvision(initialTab: 0);
               },
             ),
+            _DrawerTile(
+              icon: Icons.share,
+              title: 'مشاركة الصفحة القرآنية كصورة',
+              onTap: () {
+                Navigator.pop(context);
+                _shareCurrentPage();
+              },
+            ),
             const Divider(color: Color(0x33FFFFFF)),
 
-            // ── 1. التفسير والبحث والتدبر ──
-            Theme(
-              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-              child: ExpansionTile(
-                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-                childrenPadding: const EdgeInsets.only(right: 12, bottom: 4),
-                leading: const Icon(Icons.menu_book_outlined, color: Color(0xFFE5C158), size: 20),
-                iconColor: const Color(0xFFE5C158),
-                collapsedIconColor: const Color(0xFFE5C158),
-                title: const Text('التفسير والبحث والتدبر', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+            // ── شريط التنزيلات السريع (دون إنترنت): خياران متجاوران ──
+            const Padding(
+              padding: EdgeInsets.fromLTRB(14, 2, 14, 6),
+              child: Text(
+                'التنزيلات (دون إنترنت)',
+                style: TextStyle(color: Color(0xFFE5C158), fontSize: 12.5, fontWeight: FontWeight.bold),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
                 children: [
-                  _DrawerTile(
-                    icon: Icons.splitscreen,
-                    title: _splitTafsirMode ? 'إغلاق الشاشة المقسومة للتفسير' : 'عرض التفسير أسفل الصفحة',
-                    onTap: () {
-                      Navigator.pop(context);
-                      setState(() => _splitTafsirMode = !_splitTafsirMode);
-                      _storage.saveSplitTafsirMode(_splitTafsirMode);
-                      _persistAllState();
-                    },
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        backgroundColor: const Color(0x1AE5C158),
+                        side: const BorderSide(color: Color(0x66E5C158)),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(context);
+                        if (PageImageService.instance.isBundledOffline || kIsWeb) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                kIsWeb
+                                    ? 'نسخة الويب تعرض الصفحات مباشرة عبر المتصفح'
+                                    : 'جميع صفحات المصحف (604 صفحة) مدمجة وجاهزة للعمل دون إنترنت ✓',
+                              ),
+                            ),
+                          );
+                        } else {
+                          _openPagesDownloadDialog();
+                        }
+                      },
+                      icon: const Icon(Icons.cloud_download_outlined, color: Color(0xFFE5C158), size: 18),
+                      label: const Text('الصفحات', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
+                    ),
                   ),
-                  _DrawerTile(icon: Icons.library_books, title: 'مكتبة التفاسير والمعاني والإعراب وتنزيلها', onTap: () {
-                    Navigator.pop(context);
-                    _openTafsirLibrary();
-                  }),
-                  _DrawerTile(icon: Icons.color_lens_outlined, title: 'دليل أحكام التجويد', onTap: () {
-                    Navigator.pop(context);
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => TajweedScreen(initialPage: _currentPage, readingTheme: _readingTheme, initialTab: 1)));
-                  }),
-                  _DrawerTile(
-                    icon: Icons.compare_arrows,
-                    title: _mutashabihatMode ? 'إيقاف تظليل المتشابهات على المصحف ✓' : 'تظليل المتشابهات على المصحف',
-                    onTap: () {
-                      Navigator.pop(context);
-                      _toggleMutashabihatMode();
-                    },
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        backgroundColor: const Color(0x1AE5C158),
+                        side: const BorderSide(color: Color(0x66E5C158)),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => AudioDownloadScreen(
+                              audioService: _audio,
+                              currentSurah: surahForPage(_currentPage).number,
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.download_for_offline_outlined, color: Color(0xFFE5C158), size: 18),
+                      label: const Text('التلاوات', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
+                    ),
                   ),
-                  _DrawerTile(icon: Icons.auto_awesome_outlined, title: 'البحث الموضوعي وبالمعنى (دون نت)', onTap: () {
-                    Navigator.pop(context);
-                    _openSearchSheet(initialMode: 2);
-                  }),
-                  _DrawerTile(icon: Icons.edit_note, title: 'مفكرة التدبر والملاحظات (${_ayahNotes.length})', onTap: () {
-                    Navigator.pop(context);
-                    _openAllNotesSheet();
-                  }),
-                  _DrawerTile(icon: Icons.mosque_outlined, title: 'مواضع سجدات التلاوة (15)', onTap: () {
-                    Navigator.pop(context);
-                    _openSajdahsSheet();
-                  }),
-                  _DrawerTile(icon: Icons.wb_sunny_outlined, title: 'بطاقة آية اليوم', onTap: () {
-                    Navigator.pop(context);
-                    _openDailyAyahDialog();
-                  }),
                 ],
               ),
             ),
+            const SizedBox(height: 6),
+            const Divider(color: Color(0x33FFFFFF)),
 
-            // ── 2. التلاوة والحفظ والختمة ──
-            Theme(
-              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-              child: ExpansionTile(
-                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-                childrenPadding: const EdgeInsets.only(right: 12, bottom: 4),
-                leading: const Icon(Icons.auto_awesome_outlined, color: Color(0xFFE5C158), size: 20),
-                iconColor: const Color(0xFFE5C158),
-                collapsedIconColor: const Color(0xFFE5C158),
-                title: const Text('التلاوة والحفظ والختمة', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
-                children: [
-                  _DrawerTile(icon: Icons.record_voice_over, title: 'اختيار القارئ والتكرار ومؤقت النوم', onTap: () {
-                    Navigator.pop(context);
-                    _openReciterSheet();
-                  }),
-                  _DrawerTile(icon: Icons.event_repeat, title: 'خطط الختمة والورد اليومي', onTap: () {
-                    Navigator.pop(context);
-                    _openKhatmahScreen();
-                  }),
-                  _DrawerTile(
-                    icon: Icons.calendar_month,
-                    title: 'متابعة الختمة المرئية وسجل القراءة',
-                    onTap: () async {
-                      Navigator.pop(context);
-                      final jumpPage = await Navigator.push<int>(
-                        context,
-                        MaterialPageRoute(builder: (_) => KhatmahScreen(currentPage: _currentPage, readingTheme: _readingTheme)),
-                      );
-                      if (jumpPage != null && mounted) _goToPage(jumpPage);
-                    },
-                  ),
-                  _DrawerTile(
-                    icon: Icons.psychology_outlined,
-                    title: 'المراجعة الذكية المتباعدة للحفظ',
-                    onTap: () {
-                      Navigator.pop(context);
-                      _openSmartHifzReviewSheet();
-                    },
-                  ),
-                  _DrawerTile(
-                    icon: _hifzMaskMode ? Icons.visibility_off : Icons.school,
-                    title: _hifzMaskMode ? 'إنهاء وضع الحفظ ✓' : 'وضع الحفظ (إخفاء الآيات + لقّني)',
-                    onTap: () {
-                      Navigator.pop(context);
-                      setState(() {
-                        _hifzMaskMode = !_hifzMaskMode;
-                        if (_hifzMaskMode) _mutashabihatMode = false;
-                        _tasmeeHintText = '';
-                        _tasmeeHintWordCount = 0;
-                        _revealedAyahKeys.clear();
-                        _selectedAyah = null;
-                      });
-                      _storage.saveHifzMaskMode(_hifzMaskMode);
-                      if (_hifzMaskMode) _storage.saveMutashabihatMode(false);
-                    },
-                  ),
-                  _DrawerTile(
-                    icon: Icons.repeat_one_outlined,
-                    title: 'التكرار للحفظ بالمقطع (من آية إلى آية)',
-                    onTap: () {
-                      Navigator.pop(context);
-                      _openHifzRangeRepeatSheet();
-                    },
-                  ),
-                  _DrawerTile(
-                    icon: Icons.notifications_active_outlined,
-                    title: 'تذكير الورد اليومي والجمعة (اختياري)',
-                    onTap: () {
-                      Navigator.pop(context);
-                      _openWirdReminderDialog();
-                    },
-                  ),
-                  _DrawerTile(icon: Icons.download_for_offline, title: 'تنزيل التلاوات وأصوات الأذان (دون نت)', onTap: () {
-                    Navigator.pop(context);
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => AudioDownloadScreen(audioService: _audio, currentSurah: surahForPage(_currentPage).number)));
-                  }),
-                ],
-              ),
-            ),
-
-            // ── 3. القراءة والعرض والميزات الذكية ──
+            // ── 1. خيارات العرض والتحسينات ──
             Theme(
               data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
               child: ExpansionTile(
@@ -4635,7 +4596,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 leading: const Icon(Icons.tune, color: Color(0xFFE5C158), size: 20),
                 iconColor: const Color(0xFFE5C158),
                 collapsedIconColor: const Color(0xFFE5C158),
-                title: const Text('القراءة والعرض والميزات الذكية', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+                title: const Text('خيارات العرض والتحسينات', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
                 children: [
                   const Align(
                     alignment: Alignment.centerRight,
@@ -4945,6 +4906,139 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               ),
             ),
 
+            // ── 1. التفسير والبحث والتدبر ──
+            Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                childrenPadding: const EdgeInsets.only(right: 12, bottom: 4),
+                leading: const Icon(Icons.menu_book_outlined, color: Color(0xFFE5C158), size: 20),
+                iconColor: const Color(0xFFE5C158),
+                collapsedIconColor: const Color(0xFFE5C158),
+                title: const Text('التفسير والبحث والتدبر', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+                children: [
+                  _DrawerTile(
+                    icon: Icons.splitscreen,
+                    title: _splitTafsirMode ? 'إغلاق الشاشة المقسومة للتفسير' : 'عرض التفسير أسفل الصفحة',
+                    onTap: () {
+                      Navigator.pop(context);
+                      setState(() => _splitTafsirMode = !_splitTafsirMode);
+                      _storage.saveSplitTafsirMode(_splitTafsirMode);
+                      _persistAllState();
+                    },
+                  ),
+                  _DrawerTile(icon: Icons.library_books, title: 'مكتبة التفاسير والمعاني والإعراب وتنزيلها', onTap: () {
+                    Navigator.pop(context);
+                    _openTafsirLibrary();
+                  }),
+                  _DrawerTile(icon: Icons.color_lens_outlined, title: 'دليل أحكام التجويد', onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => TajweedScreen(initialPage: _currentPage, readingTheme: _readingTheme, initialTab: 1)));
+                  }),
+                  _DrawerTile(
+                    icon: Icons.compare_arrows,
+                    title: _mutashabihatMode ? 'إيقاف تظليل المتشابهات على المصحف ✓' : 'تظليل المتشابهات على المصحف',
+                    onTap: () {
+                      Navigator.pop(context);
+                      _toggleMutashabihatMode();
+                    },
+                  ),
+                  _DrawerTile(icon: Icons.auto_awesome_outlined, title: 'البحث الموضوعي وبالمعنى (دون نت)', onTap: () {
+                    Navigator.pop(context);
+                    _openSearchSheet(initialMode: 2);
+                  }),
+                  _DrawerTile(icon: Icons.edit_note, title: 'مفكرة التدبر والملاحظات (${_ayahNotes.length})', onTap: () {
+                    Navigator.pop(context);
+                    _openAllNotesSheet();
+                  }),
+                  _DrawerTile(icon: Icons.mosque_outlined, title: 'مواضع سجدات التلاوة (15)', onTap: () {
+                    Navigator.pop(context);
+                    _openSajdahsSheet();
+                  }),
+                  _DrawerTile(icon: Icons.wb_sunny_outlined, title: 'بطاقة آية اليوم', onTap: () {
+                    Navigator.pop(context);
+                    _openDailyAyahDialog();
+                  }),
+                ],
+              ),
+            ),
+
+            // ── 2. التلاوة والحفظ والختمة ──
+            Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                childrenPadding: const EdgeInsets.only(right: 12, bottom: 4),
+                leading: const Icon(Icons.auto_awesome_outlined, color: Color(0xFFE5C158), size: 20),
+                iconColor: const Color(0xFFE5C158),
+                collapsedIconColor: const Color(0xFFE5C158),
+                title: const Text('التلاوة والحفظ والختمة', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+                children: [
+                  _DrawerTile(icon: Icons.record_voice_over, title: 'اختيار القارئ والتكرار ومؤقت النوم', onTap: () {
+                    Navigator.pop(context);
+                    _openReciterSheet();
+                  }),
+                  _DrawerTile(icon: Icons.event_repeat, title: 'خطط الختمة والورد اليومي', onTap: () {
+                    Navigator.pop(context);
+                    _openKhatmahScreen();
+                  }),
+                  _DrawerTile(
+                    icon: Icons.calendar_month,
+                    title: 'متابعة الختمة المرئية وسجل القراءة',
+                    onTap: () async {
+                      Navigator.pop(context);
+                      final jumpPage = await Navigator.push<int>(
+                        context,
+                        MaterialPageRoute(builder: (_) => KhatmahScreen(currentPage: _currentPage, readingTheme: _readingTheme)),
+                      );
+                      if (jumpPage != null && mounted) _goToPage(jumpPage);
+                    },
+                  ),
+                  _DrawerTile(
+                    icon: Icons.psychology_outlined,
+                    title: 'المراجعة الذكية المتباعدة للحفظ',
+                    onTap: () {
+                      Navigator.pop(context);
+                      _openSmartHifzReviewSheet();
+                    },
+                  ),
+                  _DrawerTile(
+                    icon: _hifzMaskMode ? Icons.visibility_off : Icons.school,
+                    title: _hifzMaskMode ? 'إنهاء وضع الحفظ ✓' : 'وضع الحفظ (إخفاء الآيات + لقّني)',
+                    onTap: () {
+                      Navigator.pop(context);
+                      setState(() {
+                        _hifzMaskMode = !_hifzMaskMode;
+                        if (_hifzMaskMode) _mutashabihatMode = false;
+                        _tasmeeHintText = '';
+                        _tasmeeHintWordCount = 0;
+                        _revealedAyahKeys.clear();
+                        _selectedAyah = null;
+                      });
+                      _storage.saveHifzMaskMode(_hifzMaskMode);
+                      if (_hifzMaskMode) _storage.saveMutashabihatMode(false);
+                    },
+                  ),
+                  _DrawerTile(
+                    icon: Icons.repeat_one_outlined,
+                    title: 'التكرار للحفظ بالمقطع (من آية إلى آية)',
+                    onTap: () {
+                      Navigator.pop(context);
+                      _openHifzRangeRepeatSheet();
+                    },
+                  ),
+                  _DrawerTile(
+                    icon: Icons.notifications_active_outlined,
+                    title: 'تذكير الورد اليومي والجمعة (اختياري)',
+                    onTap: () {
+                      Navigator.pop(context);
+                      _openWirdReminderDialog();
+                    },
+                  ),
+                ],
+              ),
+            ),
+
             // ── 4. المصحف المخطوط وملحقاته ──
             Theme(
               data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
@@ -5004,15 +5098,6 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                     Navigator.pop(context);
                     Navigator.push(context, MaterialPageRoute(builder: (_) => VirtuesScreen(readingTheme: _readingTheme)));
                   }),
-                  if (!PageImageService.instance.isBundledOffline && !kIsWeb)
-                    _DrawerTile(
-                      icon: Icons.cloud_download,
-                      title: 'تنزيل كامل صفحات المصحف (604 صفحة)',
-                      onTap: () {
-                        Navigator.pop(context);
-                        _openPagesDownloadDialog();
-                      },
-                    ),
                 ],
               ),
             ),
@@ -5038,10 +5123,6 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                       );
                     },
                   ),
-                  _DrawerTile(icon: Icons.share, title: 'مشاركة الصفحة القرآنية كصورة', onTap: () {
-                    Navigator.pop(context);
-                    _shareCurrentPage();
-                  }),
                   _DrawerTile(
                     icon: Icons.backup_outlined,
                     title: 'النسخ الاحتياطي والاستعادة',

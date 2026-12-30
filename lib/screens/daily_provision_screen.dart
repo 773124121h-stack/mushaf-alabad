@@ -67,24 +67,18 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
   bool _downloadingAdhan = false;
   double _adhanVolume = 0.85;
   bool _adhanVibrate = true;
+  bool _adhanFadeIn = false;
   Map<String, int> _prayerOffsets = {'fajr': 0, 'dhuhr': 0, 'asr': 0, 'maghrib': 0, 'isha': 0};
   final AudioPlayer _adhanPreviewPlayer = AudioPlayer();
   String _previewingMuezzinId = '';
+  final Map<String, bool> _downloadedMuezzins = {};
+  final Set<String> _downloadingMuezzins = {};
 
   // بطاقة مداومتي اليومية (اختيارية — مغلقة افتراضياً)
   bool _khatmahTrackerEnabled = false;
   int _streakDays = 0;
   int _todayPages = 0;
   int _khatmahPage = 0;
-
-  static const List<Map<String, String>> _kAdhanMuezzins = [
-    {'id': 'default', 'name': 'تكبير خفيف مدمج (دون تحميل)', 'url': ''},
-    {'id': 'makkah', 'name': 'أذان المسجد الحرام (مكة)', 'url': 'https://www.islamcan.com/audio/adhan/azan1.mp3'},
-    {'id': 'madinah', 'name': 'أذان المسجد النبوي (المدينة)', 'url': 'https://www.islamcan.com/audio/adhan/azan2.mp3'},
-    {'id': 'afasy', 'name': 'مشاري راشد العفاسي', 'url': 'https://www.islamcan.com/audio/adhan/azan15.mp3'},
-    {'id': 'aqsa', 'name': 'أذان المسجد الأقصى', 'url': 'https://www.islamcan.com/audio/adhan/azan6.mp3'},
-    {'id': 'qatami', 'name': 'ناصر القطامي', 'url': 'https://www.islamcan.com/audio/adhan/azan18.mp3'},
-  ];
   Timer? _clockTimer;
 
   // التقويم الهجري الأساسي
@@ -173,6 +167,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     final kTrack = await _storage.getKhatmahTrackerEnabled();
     final aVol = await _storage.getAdhanVolume();
     final aVib = await _storage.getAdhanVibrate();
+    final aFade = await _storage.getAdhanFadeIn();
     final pOff = await _storage.getPrayerOffsets();
     final kStats = await _storage.getReadingStreakStats();
     final kPage = await _storage.getKhatmahPage();
@@ -205,6 +200,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
       _khatmahTrackerEnabled = kTrack;
       _adhanVolume = aVol;
       _adhanVibrate = aVib;
+      _adhanFadeIn = aFade;
       _prayerOffsets = pOff;
       _streakDays = kStats['streak'] ?? 0;
       _todayPages = kStats['todayPages'] ?? 0;
@@ -212,6 +208,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     });
     if (_tabCtrl.index == 2) _startCompass();
     _syncWidgetSilently();
+    _refreshDownloadedMuezzins();
   }
 
   (double lat, double lng, double? tz, String name) _activeCoords() {
@@ -1063,7 +1060,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
   Future<String> _ensureMuezzinAudioFile(String muezzinId) async {
     if (kIsWeb) return '';
     if (muezzinId == 'default') return '';
-    final m = _kAdhanMuezzins.firstWhere((e) => e['id'] == muezzinId, orElse: () => _kAdhanMuezzins.first);
+    final m = kAdhanMuezzins.firstWhere((e) => e['id'] == muezzinId, orElse: () => kAdhanMuezzins.first);
     final url = m['url'] ?? '';
     if (url.isEmpty) return '';
     try {
@@ -1099,6 +1096,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     ];
     await _storage.saveAdhanVolume(_adhanVolume);
     await _storage.saveAdhanVibrate(_adhanVibrate);
+    await _storage.saveAdhanFadeIn(_adhanFadeIn);
     await NativeBridgeService.instance.scheduleAdhanAlarms(
       enabled: _adhanEnabled,
       prayers: list,
@@ -1106,6 +1104,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
       audioPath: audioPath,
       volume: _adhanVolume,
       vibrate: _adhanVibrate,
+      fadeIn: _adhanFadeIn,
     );
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1165,26 +1164,81 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                 }),
               ),
               const SizedBox(height: 10),
-              Text('صوت المؤذن (يُحمّل مرة واحدة ويعمل دون إنترنت):', style: TextStyle(color: _subTxt, fontSize: 12, fontWeight: FontWeight.bold)),
+              Text('صوت المؤذن (${kAdhanMuezzins.length - 1} مؤذناً متاحاً للمعاينة والتنزيل):', style: TextStyle(color: _subTxt, fontSize: 12, fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
-              DropdownButtonFormField<String>(
-                value: _kAdhanMuezzins.any((m) => m['id'] == _adhanMuezzinId) ? _adhanMuezzinId : 'default',
-                dropdownColor: _card,
-                style: TextStyle(color: _txt, fontSize: 13),
-                decoration: InputDecoration(
-                  isDense: true,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-                items: _kAdhanMuezzins
-                    .map((m) => DropdownMenuItem(value: m['id'], child: Text(m['name']!)))
-                    .toList(),
-                onChanged: (v) {
-                  if (v != null) {
-                    setState(() => _adhanMuezzinId = v);
-                    _previewMuezzinVoice(v);
-                  }
-                },
-              ),
+              Builder(builder: (_) {
+                final activeM = kAdhanMuezzins.firstWhere(
+                  (m) => m['id'] == _adhanMuezzinId,
+                  orElse: () => kAdhanMuezzins.first,
+                );
+                final activeId = activeM['id'] ?? 'default';
+                final isSaved = activeId == 'default' || _downloadedMuezzins[activeId] == true;
+                final isPreviewing = _previewingMuezzinId == activeId && activeId != 'default';
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0x66D4AF37)),
+                    color: _isNight ? const Color(0xFF15251F) : const Color(0xFFFAF6EB),
+                  ),
+                  child: Row(
+                    children: [
+                      if (activeId != 'default')
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                          tooltip: isPreviewing ? 'إيقاف المعاينة' : 'استماع لصوت المؤذن',
+                          icon: Icon(
+                            isPreviewing ? Icons.stop_circle : Icons.play_circle_fill,
+                            color: isPreviewing ? Colors.redAccent : const Color(0xFF0B3B2E),
+                            size: 28,
+                          ),
+                          onPressed: () {
+                            if (isPreviewing) {
+                              _stopMuezzinPreview();
+                            } else {
+                              _previewMuezzinVoice(activeId);
+                            }
+                          },
+                        )
+                      else
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 4),
+                          child: Icon(Icons.notifications_none, color: Color(0xFFD4AF37), size: 22),
+                        ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(activeM['name'] ?? '', style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 13)),
+                            const SizedBox(height: 2),
+                            Text(
+                              activeId == 'default'
+                                  ? 'مدمج في التطبيق ✓'
+                                  : (kIsWeb
+                                      ? 'معاينة فورية عبر المتصفح'
+                                      : (isSaved ? 'محفوظ على الجهاز (يعمل دون نت) ✓' : 'غير منزّل — اضغط إدارة المؤذنين للتنزيل')),
+                              style: TextStyle(fontSize: 11, color: isSaved ? Colors.green.shade700 : _subTxt),
+                            ),
+                          ],
+                        ),
+                      ),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFF0B3B2E),
+                          backgroundColor: const Color(0x33D4AF37),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        onPressed: _openMuezzinPickerSheet,
+                        icon: const Icon(Icons.library_music_outlined, size: 16),
+                        label: const Text('تغيير / تنزيل', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                      ),
+                    ],
+                  ),
+                );
+              }),
               if (_previewingMuezzinId.isNotEmpty) ...[
                 const SizedBox(height: 6),
                 Row(
@@ -1218,6 +1272,29 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                   setState(() => _adhanVolume = v);
                   _adhanPreviewPlayer.setVolume(v);
                 },
+              ),
+              const SizedBox(height: 2),
+              Text('طريقة بداية صوت الأذان:', style: TextStyle(color: _subTxt, fontSize: 12, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: const Text('مباشر (فوري)', style: TextStyle(fontSize: 11.5)),
+                    selected: !_adhanFadeIn,
+                    selectedColor: const Color(0xFF0B3B2E),
+                    labelStyle: TextStyle(color: !_adhanFadeIn ? const Color(0xFFE5C158) : _txt),
+                    onSelected: (_) => setState(() => _adhanFadeIn = false),
+                  ),
+                  ChoiceChip(
+                    label: const Text('تدريجي هادئ (لعدم الإزعاج)', style: TextStyle(fontSize: 11.5)),
+                    selected: _adhanFadeIn,
+                    selectedColor: const Color(0xFF0B3B2E),
+                    labelStyle: TextStyle(color: _adhanFadeIn ? const Color(0xFFE5C158) : _txt),
+                    onSelected: (_) => setState(() => _adhanFadeIn = true),
+                  ),
+                ],
               ),
               SwitchListTile(
                 dense: true,
@@ -1277,7 +1354,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
               ),
               const SizedBox(height: 8),
               Text(
-                'ملاحظة: لأعلى دقة على هواتف سامسونج، يُنصح بضبط بطارية التطبيق على «غير مقيّد»، كما يمكنك إدارة وتنزيل أصوات المؤذنين من شاشة التنزيلات.',
+                'ملاحظة: لأعلى دقة على هواتف سامسونج، يُنصح بضبط بطارية التطبيق على «غير مقيّد»؛ ويمكنك اختيار ومعاينة وتنزيل أي مؤذن مباشرة من زر «تغيير / تنزيل» أعلاه.',
                 style: TextStyle(color: _subTxt, fontSize: 10.5, height: 1.4),
               ),
             ],
@@ -1319,6 +1396,252 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     } catch (_) {
       if (mounted) setState(() => _previewingMuezzinId = '');
     }
+  }
+
+  Future<void> _refreshDownloadedMuezzins() async {
+    if (kIsWeb) return;
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final map = <String, bool>{};
+      for (final m in kAdhanMuezzins) {
+        final id = m['id'] ?? '';
+        if (id.isEmpty || id == 'default') continue;
+        final f = File('${dir.path}/adhan_$id.mp3');
+        map[id] = await f.exists() && (await f.length()) > 2048;
+      }
+      if (mounted) {
+        setState(() {
+          _downloadedMuezzins
+            ..clear()
+            ..addAll(map);
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _downloadMuezzinVoice(Map<String, String> m, void Function(VoidCallback) sheetSetState) async {
+    if (kIsWeb) return;
+    final id = m['id'] ?? '';
+    final url = m['url'] ?? '';
+    if (id.isEmpty || url.isEmpty) return;
+    setState(() => _downloadingMuezzins.add(id));
+    sheetSetState(() {});
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final f = File('${dir.path}/adhan_$id.mp3');
+      final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 25));
+      if (res.statusCode == 200 && res.bodyBytes.length > 2048) {
+        await f.writeAsBytes(res.bodyBytes, flush: true);
+        if (mounted) {
+          setState(() => _downloadedMuezzins[id] = true);
+          sheetSetState(() {});
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('تم تنزيل صوت «${m['name']}» بنجاح ✓')),
+          );
+        }
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذّر تنزيل صوت المؤذن حالياً، تأكد من اتصال الإنترنت')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذّر تنزيل صوت المؤذن حالياً، تأكد من اتصال الإنترنت')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _downloadingMuezzins.remove(id));
+        sheetSetState(() {});
+      }
+    }
+  }
+
+  Future<void> _deleteMuezzinVoice(Map<String, String> m, void Function(VoidCallback) sheetSetState) async {
+    if (kIsWeb) return;
+    final id = m['id'] ?? '';
+    if (id.isEmpty) return;
+    if (_previewingMuezzinId == id) await _stopMuezzinPreview();
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final f = File('${dir.path}/adhan_$id.mp3');
+      if (await f.exists()) await f.delete();
+      if (mounted) {
+        setState(() => _downloadedMuezzins[id] = false);
+        sheetSetState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تم حذف صوت «${m['name']}» من الجهاز')),
+        );
+      }
+    } catch (_) {}
+  }
+
+  void _openMuezzinPickerSheet() {
+    _refreshDownloadedMuezzins();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _card,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.78,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.mosque_outlined, color: Color(0xFFD4AF37), size: 22),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'اختيار وتنزيل صوت المؤذن (${kAdhanMuezzins.length - 1} صوتاً)',
+                          style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 15),
+                        ),
+                      ),
+                      if (_previewingMuezzinId.isNotEmpty)
+                        TextButton.icon(
+                          onPressed: () async {
+                            await _stopMuezzinPreview();
+                            setS(() {});
+                          },
+                          icon: const Icon(Icons.stop_circle_outlined, size: 16, color: Colors.redAccent),
+                          label: const Text('إيقاف', style: TextStyle(fontSize: 12, color: Colors.redAccent)),
+                        ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Text(
+                    'اضغط على زر التشغيل للاستماع الفوري، أو زر التنزيل لحفظه على جهازك للعمل دون إنترنت، ثم اختر المؤذن المفضل.',
+                    style: TextStyle(color: _subTxt, fontSize: 11.5),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    itemCount: kAdhanMuezzins.length,
+                    itemBuilder: (_, i) {
+                      final m = kAdhanMuezzins[i];
+                      final id = m['id'] ?? '';
+                      final name = m['name'] ?? '';
+                      final isDefault = id == 'default';
+                      final isSelected = _adhanMuezzinId == id;
+                      final isSaved = isDefault || _downloadedMuezzins[id] == true;
+                      final isDownloading = _downloadingMuezzins.contains(id);
+                      final isPreviewing = _previewingMuezzinId == id;
+                      return Card(
+                        color: isSelected
+                            ? (_isNight ? const Color(0xFF14382B) : const Color(0xFFEAF4EE))
+                            : (_isNight ? const Color(0xFF1A2220) : Colors.white),
+                        margin: const EdgeInsets.only(bottom: 8),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(
+                            color: isSelected ? const Color(0xFFD4AF37) : const Color(0x22888888),
+                            width: isSelected ? 1.4 : 0.8,
+                          ),
+                        ),
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                          leading: isDefault
+                              ? const Icon(Icons.notifications_active_outlined, color: Color(0xFFD4AF37), size: 26)
+                              : IconButton(
+                                  tooltip: isPreviewing ? 'إيقاف المعاينة' : 'استماع للمؤذن',
+                                  icon: Icon(
+                                    isPreviewing ? Icons.stop_circle : Icons.play_circle_fill,
+                                    color: isPreviewing ? Colors.redAccent : const Color(0xFF0B3B2E),
+                                    size: 28,
+                                  ),
+                                  onPressed: () async {
+                                    if (isPreviewing) {
+                                      await _stopMuezzinPreview();
+                                    } else {
+                                      await _previewMuezzinVoice(id);
+                                    }
+                                    setS(() {});
+                                  },
+                                ),
+                          title: Text(name, style: TextStyle(color: _txt, fontWeight: FontWeight.w600, fontSize: 13.5)),
+                          subtitle: Text(
+                            isDefault
+                                ? 'تكبير مدمج • يعمل دون نت'
+                                : (kIsWeb
+                                    ? 'متاح للمعاينة عبر المتصفح'
+                                    : (isSaved ? 'محفوظ على الجهاز ✓' : 'غير منزّل بعد')),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: isSaved ? Colors.green.shade700 : _subTxt,
+                            ),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (!isDefault && !kIsWeb) ...[
+                                if (isDownloading)
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(horizontal: 8),
+                                    child: SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0B3B2E)),
+                                    ),
+                                  )
+                                else if (isSaved)
+                                  IconButton(
+                                    tooltip: 'حذف من الجهاز',
+                                    icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
+                                    onPressed: () => _deleteMuezzinVoice(m, setS),
+                                  )
+                                else
+                                  IconButton(
+                                    tooltip: 'تنزيل للعمل دون إنترنت',
+                                    icon: const Icon(Icons.download_for_offline_outlined, color: Color(0xFF0B3B2E), size: 22),
+                                    onPressed: () => _downloadMuezzinVoice(m, setS),
+                                  ),
+                              ],
+                              if (isSelected)
+                                const Icon(Icons.check_circle, color: Color(0xFFD4AF37), size: 22)
+                              else
+                                const Icon(Icons.radio_button_unchecked, color: Colors.grey, size: 20),
+                            ],
+                          ),
+                          onTap: () {
+                            setState(() => _adhanMuezzinId = id);
+                            setS(() {});
+                          },
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0B3B2E),
+                        foregroundColor: const Color(0xFFE5C158),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('تأكيد اختيار المؤذن', style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _openCountryPickerSheet(String currentCountry) {

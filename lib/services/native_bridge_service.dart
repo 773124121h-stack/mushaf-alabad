@@ -50,6 +50,10 @@ class NativeBridgeService {
         final sc = call.arguments as String?;
         if (sc != null) _shortcutCtrl.add(sc);
         return true;
+      case 'onBgAudioAction':
+        final act = call.arguments as String?;
+        if (act != null) _bgAudioActionCtrl.add(act);
+        return true;
       default:
         return null;
     }
@@ -210,6 +214,7 @@ class NativeBridgeService {
     required String audioPath,
     double volume = 0.85,
     bool vibrate = true,
+    bool fadeIn = false,
   }) async {
     if (kIsWeb) return false;
     try {
@@ -220,6 +225,7 @@ class NativeBridgeService {
         'audioPath': audioPath,
         'volume': volume.clamp(0.0, 1.0),
         'vibrate': vibrate,
+        'fadeIn': fadeIn,
       });
       return ok ?? false;
     } catch (_) {

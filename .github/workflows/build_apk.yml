@@ -203,6 +203,7 @@ jobs:
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $ASSETS --clobber
+            gh release edit "$TAG" --latest
           else
             gh release create "$TAG" $ASSETS \
               --title "مصحف العابد V${VERSION}" \
