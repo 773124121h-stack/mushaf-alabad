@@ -841,4 +841,16 @@ class StorageService {
 
   Future<String> getLastUpdateCheckDay() async => (await SharedPreferences.getInstance()).getString(_kLastUpdateCheckDay) ?? '';
   Future<void> saveLastUpdateCheckDay(String day) async => (await SharedPreferences.getInstance()).setString(_kLastUpdateCheckDay, day);
+
+  static const _kNawawiDoneIds = 'nawawi40_done_ids_v1';
+
+  Future<Set<int>> getNawawiDoneIds() async {
+    final list = (await SharedPreferences.getInstance()).getStringList(_kNawawiDoneIds) ?? const [];
+    return list.map((e) => int.tryParse(e) ?? 0).where((v) => v > 0).toSet();
+  }
+
+  Future<void> saveNawawiDoneIds(Set<int> ids) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList(_kNawawiDoneIds, ids.map((e) => '$e').toList());
+  }
 }

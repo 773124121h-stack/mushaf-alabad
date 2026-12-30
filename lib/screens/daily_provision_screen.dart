@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import '../data/adhkar_data.dart';
+import '../data/nawawi40_data.dart';
 import '../services/hijri_calendar_service.dart';
 import '../services/native_bridge_service.dart';
 import '../services/prayer_times_service.dart';
@@ -29,6 +31,11 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabCtrl;
   final StorageService _storage = StorageService();
+
+  // الأربعون النووية
+  Set<int> _nawawiDone = {};
+  String _nawawiQuery = '';
+  int _nawawiFilter = 0; // 0=الكل، 1=غير مكتمل، 2=تمت قراءته/حفظه
 
   // الأذكار (كاملة / مختصرة)
   int _selectedDhikrCat = 0;
@@ -84,7 +91,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     final initH = HijriCalendarService.fromGregorian(DateTime.now(), dayOffset: 0);
     _viewHijriYear = initH.year;
     _viewHijriMonth = initH.month;
-    _tabCtrl = TabController(length: 5, vsync: this, initialIndex: widget.initialTab.clamp(0, 4));
+    _tabCtrl = TabController(length: 6, vsync: this, initialIndex: widget.initialTab.clamp(0, 5));
     _tabCtrl.addListener(_onTabChanged);
     _loadPrefs();
     _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -150,6 +157,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     final pOff = await _storage.getPrayerOffsets();
     final kStats = await _storage.getReadingStreakStats();
     final kPage = await _storage.getKhatmahPage();
+    final nDone = await _storage.getNawawiDoneIds();
 
     final todayH = HijriCalendarService.fromGregorian(DateTime.now(), dayOffset: hOff);
 
@@ -178,6 +186,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
       _streakDays = kStats['streak'] ?? 0;
       _todayPages = kStats['todayPages'] ?? 0;
       _khatmahPage = kPage;
+      _nawawiDone = nDone;
     });
     if (_tabCtrl.index == 2) _startCompass();
     _syncWidgetSilently();
@@ -262,6 +271,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
               Tab(icon: Icon(Icons.explore_outlined, size: 18), text: 'الصلاة والقبلة'),
               Tab(icon: Icon(Icons.calendar_month_outlined, size: 18), text: 'التقويم الهجري'),
               Tab(icon: Icon(Icons.widgets_outlined, size: 18), text: 'ودجت الشاشة'),
+              Tab(icon: Icon(Icons.auto_stories_outlined, size: 18), text: 'الأربعون النووية'),
             ],
           ),
         ),
@@ -280,6 +290,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
               _buildPrayerQiblaTab(),
               _buildHijriCalendarTab(),
               _buildWidgetSettingsTab(),
+              _buildNawawi40Tab(),
             ],
           ),
               ),
@@ -1701,6 +1712,222 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
           ),
         ],
       ),
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════
+  // 6. الأربعون النووية (42 حديثاً كاملاً بالتشكيل دون إنترنت)
+  // ═══════════════════════════════════════════════════════
+  String _stripDiacritics(String s) {
+    return s
+        .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u06D6-\u06ED]'), '')
+        .replaceAll('أ', 'ا')
+        .replaceAll('إ', 'ا')
+        .replaceAll('آ', 'ا')
+        .replaceAll('ة', 'ه')
+        .replaceAll('ى', 'ي');
+  }
+
+  Widget _buildNawawi40Tab() {
+    final qNorm = _stripDiacritics(_nawawiQuery.trim());
+    final filtered = kNawawi40Hadiths.where((h) {
+      final done = _nawawiDone.contains(h.number);
+      if (_nawawiFilter == 1 && done) return false;
+      if (_nawawiFilter == 2 && !done) return false;
+      if (qNorm.isEmpty) return true;
+      return _stripDiacritics(h.title).contains(qNorm) ||
+          _stripDiacritics(h.arabic).contains(qNorm) ||
+          '${h.number}'.contains(qNorm);
+    }).toList();
+
+    final doneCount = _nawawiDone.length;
+    final total = kNawawi40Hadiths.length;
+
+    return Column(
+      children: [
+        Container(
+          margin: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [Color(0xFF0B3B2E), Color(0xFF145240)]),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFD4AF37), width: 1.2),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'متن الأربعين النووية الكامل',
+                    style: TextStyle(color: Color(0xFFE5C158), fontWeight: FontWeight.bold, fontSize: 14.5),
+                  ),
+                  Text(
+                    '$doneCount / $total',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: LinearProgressIndicator(
+                  value: total > 0 ? (doneCount / total).clamp(0.0, 1.0) : 0.0,
+                  minHeight: 6,
+                  backgroundColor: Colors.white24,
+                  valueColor: const AlwaysStoppedAnimation(Color(0xFFE5C158)),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          child: TextField(
+            style: TextStyle(color: _txt, fontSize: 13.5),
+            decoration: InputDecoration(
+              hintText: 'ابحث في الأربعين النووية (مثال: النيات، الغضب، الإحسان...)',
+              hintStyle: TextStyle(color: _subTxt, fontSize: 12.5),
+              prefixIcon: const Icon(Icons.search, color: Color(0xFFD4AF37), size: 20),
+              isDense: true,
+              filled: true,
+              fillColor: _card,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            onChanged: (v) => setState(() => _nawawiQuery = v),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+          child: Row(
+            children: [
+              for (final opt in const [(0, 'الكل (42)'), (1, 'غير مكتمل'), (2, 'تمت قراءته')]) ...[
+                ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 11.5)),
+                  selected: _nawawiFilter == opt.$1,
+                  selectedColor: const Color(0xFFE5C158),
+                  onSelected: (_) => setState(() => _nawawiFilter = opt.$1),
+                ),
+                const SizedBox(width: 6),
+              ],
+            ],
+          ),
+        ),
+        Expanded(
+          child: filtered.isEmpty
+              ? Center(
+                  child: Text('لا توجد أحاديث مطابقة للبحث', style: TextStyle(color: _subTxt, fontSize: 13.5)),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 36),
+                  itemCount: filtered.length,
+                  itemBuilder: (_, idx) {
+                    final h = filtered[idx];
+                    final done = _nawawiDone.contains(h.number);
+                    return Card(
+                      color: done ? (_isDark ? const Color(0xFF143127) : const Color(0xFFE8F5EE)) : _card,
+                      margin: const EdgeInsets.only(bottom: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(
+                          color: done ? const Color(0xFF2E7D32) : const Color(0x55D4AF37),
+                          width: done ? 1.5 : 1.0,
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                CircleAvatar(
+                                  radius: 15,
+                                  backgroundColor: const Color(0xFF0B3B2E),
+                                  child: Text(
+                                    '${h.number}',
+                                    style: const TextStyle(color: Color(0xFFE5C158), fontWeight: FontWeight.bold, fontSize: 12),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'الحديث ${h.number}: ${h.title}',
+                                    style: TextStyle(
+                                      color: _isDark ? const Color(0xFFE5C158) : const Color(0xFF0B3B2E),
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'نسخ الحديث',
+                                  icon: Icon(Icons.copy, size: 18, color: _subTxt),
+                                  onPressed: () {
+                                    Clipboard.setData(ClipboardData(
+                                      text: 'الحديث ${h.number} من الأربعين النووية (${h.title}):\n${h.arabic}',
+                                    ));
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('تم نسخ الحديث بنجاح ✓'), duration: Duration(seconds: 2)),
+                                    );
+                                  },
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'مشاركة الحديث',
+                                  icon: Icon(Icons.share_outlined, size: 18, color: _subTxt),
+                                  onPressed: () {
+                                    Share.share('الحديث ${h.number} من الأربعين النووية (${h.title}):\n${h.arabic}\n\n— من تطبيق مصحف العابد (إتقان للتقنية)');
+                                  },
+                                ),
+                              ],
+                            ),
+                            const Divider(height: 14),
+                            SelectableText(
+                              h.arabic,
+                              style: TextStyle(
+                                fontSize: 16,
+                                height: 1.85,
+                                color: _txt,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: done ? Colors.white : const Color(0xFF0B3B2E),
+                                  backgroundColor: done ? const Color(0xFF2E7D32) : const Color(0x18D4AF37),
+                                  side: BorderSide(color: done ? const Color(0xFF2E7D32) : const Color(0x88D4AF37)),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                icon: Icon(done ? Icons.check_circle : Icons.check_circle_outline, size: 16),
+                                label: Text(done ? 'تمت القراءة / الحفظ ✓' : 'تحديد كمقروء / محفوظ', style: const TextStyle(fontSize: 12)),
+                                onPressed: () {
+                                  HapticFeedback.selectionClick();
+                                  setState(() {
+                                    if (done) {
+                                      _nawawiDone.remove(h.number);
+                                    } else {
+                                      _nawawiDone.add(h.number);
+                                    }
+                                  });
+                                  _storage.saveNawawiDoneIds(_nawawiDone);
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
     );
   }
 }
