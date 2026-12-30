@@ -2472,13 +2472,13 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
           }
 
           final matchedSurahs = searchMode == 0 ? _matchSurahsByVoiceOrText(q) : const <SurahInfo>[];
-          final qNormUnified = QuranDataService.instance.normalizeVoiceQuery(q);
+          final qNormUnified = QuranDataService.normalizeVoiceQuery(q);
           final matchedTopics = (searchMode == 0 && qNormUnified.length >= 2)
               ? kQuranTopics.where((t) {
-                  final titleN = QuranDataService.instance.normalizeVoiceQuery(t.title);
-                  final subN = QuranDataService.instance.normalizeVoiceQuery(t.subtitle);
+                  final titleN = QuranDataService.normalizeVoiceQuery(t.title);
+                  final subN = QuranDataService.normalizeVoiceQuery(t.subtitle);
                   if (titleN.contains(qNormUnified) || subN.contains(qNormUnified)) return true;
-                  return t.keywords.any((kw) => QuranDataService.instance.normalizeVoiceQuery(kw).contains(qNormUnified));
+                  return t.keywords.any((kw) => QuranDataService.normalizeVoiceQuery(kw).contains(qNormUnified));
                 }).take(4).toList()
               : const <QuranTopic>[];
           final results = searchMode == 0 ? QuranDataService.instance.search(q) : const <AyahItem>[];
