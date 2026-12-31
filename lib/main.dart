@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,6 +10,20 @@ void main() {
   runApp(const MushafAlAbadApp());
 }
 
+
+class _MushafScrollBehavior extends MaterialScrollBehavior {
+  const _MushafScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.unknown,
+      };
+}
+
 class MushafAlAbadApp extends StatelessWidget {
   const MushafAlAbadApp({super.key});
 
@@ -17,6 +32,7 @@ class MushafAlAbadApp extends StatelessWidget {
     return MaterialApp(
       title: 'مصحف العابد',
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const _MushafScrollBehavior(),
       locale: const Locale('ar'),
       supportedLocales: const [Locale('ar')],
       localizationsDelegates: const [

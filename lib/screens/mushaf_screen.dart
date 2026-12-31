@@ -55,6 +55,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   String _scrollMode = 'horizontal'; // horizontal, vertical_page, vertical_continuous
   bool _showSideRibbon = true;
   bool _landscapeReading = false;
+  bool _desktopTwoPageSpread = false;
+  final FocusNode _readerFocusNode = FocusNode();
   bool _hideStatusBar = false; // الشريطة الحمراء للوجه الأيمن/الأيسر
   bool _usePlainEdition = false; // التبديل بين مصحف العابد بدون رسم (افتراضي) وبالرسم
   Timer? _barsAutoHideTimer;
@@ -638,6 +640,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     _audio.dispose();
     _scrollAudioDebounce?.cancel();
     _barsAutoHideTimer?.cancel();
+    _readerFocusNode.dispose();
     _previousPageTimer?.cancel();
     _autoScrollTimer?.cancel();
     _continuousScroll.dispose();
@@ -676,6 +679,99 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     _storage.saveSurahReadCounts(_surahReadCounts);
   }
 
+  bool _isWideDesktop(BuildContext ctx) {
+    final sz = MediaQuery.of(ctx).size;
+    return sz.width >= 850 && sz.height >= 520;
+  }
+
+  void _turnPageByDelta(int delta) {
+    if (!_ready) return;
+    final bool wide = _isWideDesktop(context);
+    final bool twoPage = wide && _desktopTwoPageSpread && _scrollMode != 'vertical_continuous';
+    final int step = twoPage ? delta * 2 : delta;
+    if (_scrollMode == 'vertical_continuous') {
+      final target = (_currentPage + delta).clamp(1, 604);
+      _goToPage(target, recordPrevious: false);
+      return;
+    }
+    if (_appendixIndex >= 0) {
+      final newApp = _appendixIndex + delta;
+      if (newApp < 0) {
+        _goToPage(604, recordPrevious: false);
+      } else if (newApp < _kMushafAppendices.length) {
+        setState(() => _appendixIndex = newApp);
+        if (_pageController.hasClients) {
+          _pageController.animateToPage(
+            604 + newApp,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+          );
+        }
+      }
+      return;
+    }
+    final int target = _currentPage + step;
+    if (target > 604) {
+      if (!twoPage) {
+        setState(() => _appendixIndex = 0);
+        if (_pageController.hasClients) {
+          _pageController.animateToPage(
+            604,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+          );
+        }
+      } else {
+        _goToPage(604, recordPrevious: false);
+      }
+      return;
+    }
+    final int clamped = target.clamp(1, 604);
+    if (clamped == _currentPage) return;
+    if (_pageController.hasClients) {
+      final int pageIdx = twoPage ? ((clamped - 1) ~/ 2) : (clamped - 1);
+      _pageController.animateToPage(
+        pageIdx,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+    }
+    if (twoPage) {
+      setState(() {
+        _currentPage = clamped;
+        _loadPageMeta(clamped);
+      });
+      _storage.saveLastPage(clamped);
+    }
+  }
+
+  Widget _buildNavArrowButton({required bool isNext, required VoidCallback onTap}) {
+    final bool isDark = _readingTheme == 'night';
+    return Material(
+      color: isDark ? const Color(0x991A211F) : const Color(0x990B3B2E),
+      shape: const CircleBorder(
+        side: BorderSide(color: Color(0xBBE5C158), width: 1.2),
+      ),
+      elevation: 4,
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Tooltip(
+          message: isNext ? 'الصفحة التالية (←)' : 'الصفحة السابقة (→)',
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Icon(
+              isNext ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+              color: const Color(0xFFE5C158),
+              size: 30,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _goToPage(int page, {bool recordPrevious = true}) {
     final target = page.clamp(1, 604);
     if (recordPrevious && (target - _currentPage).abs() >= 2 && _appendixIndex == -1) {
@@ -696,7 +792,17 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       }
       _onPageChanged(target - 1);
     } else if (_pageController.hasClients) {
-      _pageController.jumpToPage(target - 1);
+      final bool twoPage = _isWideDesktop(context) && _desktopTwoPageSpread;
+      final int targetIdx = twoPage ? ((target - 1) ~/ 2).clamp(0, 301) : (target - 1);
+      _pageController.jumpToPage(targetIdx);
+      if (twoPage) {
+        final rightPage = (targetIdx * 2 + 1).clamp(1, 604);
+        setState(() {
+          _currentPage = rightPage;
+          _loadPageMeta(rightPage);
+        });
+        _storage.saveLastPage(rightPage);
+      }
     }
   }
 
@@ -6142,6 +6248,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     }
 
     final bool isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+    final bool isWideDesktop = _isWideDesktop(context);
+    final bool useScrollFitWidth = _splitTafsirMode || (isLandscape && !isWideDesktop);
 
     // 2. وضع التكبير (عند النقر مرتين): إخفاء الإطار تماماً 100% دون ظهور أي طرف منه
     if (_hideBorder) {
@@ -6153,7 +6261,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               innerBox.right - 0.001,
               innerBox.bottom - 0.001,
             );
-      if (_splitTafsirMode || isLandscape) {
+      if (useScrollFitWidth) {
         return SingleChildScrollView(
           padding: _splitTafsirMode
               ? EdgeInsets.only(bottom: MediaQuery.of(context).size.height * 0.40)
@@ -6163,6 +6271,22 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
             child: FittedBox(fit: BoxFit.fitWidth, child: cleanInner),
           ),
         );
+      }
+      if (isWideDesktop) {
+        final Widget centeredClean = Container(
+          color: _pageBgColor(),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: DecoratedBox(
+            decoration: const BoxDecoration(
+              boxShadow: [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 4))],
+            ),
+            child: FittedBox(fit: BoxFit.contain, child: cleanInner),
+          ),
+        );
+        return _pinchZoomEnabled
+            ? InteractiveViewer(minScale: 1.0, maxScale: 3.5, panEnabled: true, scaleEnabled: true, child: centeredClean)
+            : centeredClean;
       }
       final cleanWidget = SizedBox.expand(
         child: FittedBox(
@@ -6184,7 +6308,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
 
     // 3. الوضع العادي الافتراضي: الصفحة بإطارها الكامل بكافة تفاصيله تملأ واجهة الهاتف تماماً
     final Widget fullFrame = cropBox(outerBox.left, outerBox.top, outerBox.right, outerBox.bottom);
-    if (_splitTafsirMode || isLandscape) {
+    if (useScrollFitWidth) {
       return SingleChildScrollView(
         padding: _splitTafsirMode
             ? EdgeInsets.only(bottom: MediaQuery.of(context).size.height * 0.40)
@@ -6194,6 +6318,22 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
           child: FittedBox(fit: BoxFit.fitWidth, child: fullFrame),
         ),
       );
+    }
+    if (isWideDesktop) {
+      final Widget centeredFrame = Container(
+        color: _pageBgColor(),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            boxShadow: [BoxShadow(color: Color(0x33000000), blurRadius: 18, offset: Offset(0, 4))],
+          ),
+          child: FittedBox(fit: BoxFit.contain, child: fullFrame),
+        ),
+      );
+      return _pinchZoomEnabled
+          ? InteractiveViewer(minScale: 1.0, maxScale: 3.5, panEnabled: true, scaleEnabled: true, child: centeredFrame)
+          : centeredFrame;
     }
 
     final frameWidget = SizedBox.expand(
@@ -7732,7 +7872,17 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               _resetInactivityTimer();
               if (_showBars) _scheduleBarsAutoHide();
             },
-            child: Stack(
+            child: CallbackShortcuts(
+              bindings: <ShortcutActivator, VoidCallback>{
+                const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _turnPageByDelta(1),
+                const SingleActivator(LogicalKeyboardKey.pageDown): () => _turnPageByDelta(1),
+                const SingleActivator(LogicalKeyboardKey.arrowRight): () => _turnPageByDelta(-1),
+                const SingleActivator(LogicalKeyboardKey.pageUp): () => _turnPageByDelta(-1),
+              },
+              child: Focus(
+                focusNode: _readerFocusNode,
+                autofocus: true,
+                child: Stack(
             children: [
               Positioned.fill(
                 child: _scrollMode == 'vertical_continuous'
@@ -7811,23 +7961,88 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                       );
                         },
                       )
-                    : PageView.builder(
-                        controller: _pageController,
-                        scrollDirection: _scrollMode == 'vertical_page' ? Axis.vertical : Axis.horizontal,
-                        itemCount: 604 + _kMushafAppendices.length + 1,
-                        onPageChanged: _onPageChanged,
-                        itemBuilder: (_, idx) {
-                          if (idx >= 604 + _kMushafAppendices.length) {
-                            return Container(
-                              color: _pageBgColor(),
-                              alignment: Alignment.center,
-                              child: const CircularProgressIndicator(color: Color(0xFFD4AF37)),
-                            );
-                          }
-                          return _buildReaderItem(idx, filter, playingAyah, continuous: false);
-                        },
-                      ),
+                    : (_isWideDesktop(context) && _desktopTwoPageSpread)
+                        ? PageView.builder(
+                            controller: _pageController,
+                            scrollDirection: Axis.horizontal,
+                            itemCount: 302,
+                            onPageChanged: (spreadIdx) {
+                              final rightPage = (spreadIdx * 2 + 1).clamp(1, 604);
+                              setState(() {
+                                _appendixIndex = -1;
+                                _currentPage = rightPage;
+                                _loadPageMeta(rightPage);
+                              });
+                              _storage.saveLastPage(rightPage);
+                            },
+                            itemBuilder: (_, spreadIdx) {
+                              final rightPage = spreadIdx * 2 + 1;
+                              final leftPage = spreadIdx * 2 + 2;
+                              return Container(
+                                color: _pageBgColor(),
+                                padding: const EdgeInsets.symmetric(horizontal: 52, vertical: 6),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Expanded(
+                                      child: _buildPageCard(rightPage, filter, playingAyah, continuous: false),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Expanded(
+                                      child: leftPage <= 604
+                                          ? _buildPageCard(leftPage, filter, playingAyah, continuous: false)
+                                          : const SizedBox.shrink(),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          )
+                        : PageView.builder(
+                            controller: _pageController,
+                            scrollDirection: _scrollMode == 'vertical_page' ? Axis.vertical : Axis.horizontal,
+                            itemCount: 604 + _kMushafAppendices.length + 1,
+                            onPageChanged: _onPageChanged,
+                            itemBuilder: (_, idx) {
+                              if (idx >= 604 + _kMushafAppendices.length) {
+                                return Container(
+                                  color: _pageBgColor(),
+                                  alignment: Alignment.center,
+                                  child: const CircularProgressIndicator(color: Color(0xFFD4AF37)),
+                                );
+                              }
+                              return _buildReaderItem(idx, filter, playingAyah, continuous: false);
+                            },
+                          ),
               ),
+
+              // سهما التنقل الجانبيان (للشاشات العريضة / الكمبيوتر وفي الوضع الأفقي للهاتف)
+              if (_isWideDesktop(context) || MediaQuery.of(context).orientation == Orientation.landscape) ...[
+                if (_currentPage > 1 || _appendixIndex >= 0)
+                  Positioned(
+                    right: 10,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: _buildNavArrowButton(
+                        isNext: false,
+                        onTap: () => _turnPageByDelta(-1),
+                      ),
+                    ),
+                  ),
+                if (_currentPage < 604 || _appendixIndex < _kMushafAppendices.length - 1)
+                  Positioned(
+                    left: 10,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: _buildNavArrowButton(
+                        isNext: true,
+                        onTap: () => _turnPageByDelta(1),
+                      ),
+                    ),
+                  ),
+              ],
 
               // لوحة التفسير العائمة فوق أسفل الصفحة دون ضغط أو تصغير حجم صفحة المصحف
               if (_splitTafsirMode)
@@ -8313,6 +8528,31 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                             _openQuickViewNavSheet,
                           ),
                         ),
+                        if (_isWideDesktop(context) && _scrollMode != 'vertical_continuous')
+                          IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
+                            icon: Icon(
+                              _desktopTwoPageSpread ? Icons.menu_book_rounded : Icons.chrome_reader_mode_outlined,
+                              color: _desktopTwoPageSpread ? const Color(0xFFE5C158) : Colors.white,
+                              size: 20,
+                            ),
+                            tooltip: _desktopTwoPageSpread ? 'التبديل إلى صفحة واحدة كاملة' : 'التبديل إلى صفحتين متقابلتين (مصحف مفتوح)',
+                            onPressed: () {
+                              final bool nextVal = !_desktopTwoPageSpread;
+                              setState(() {
+                                _desktopTwoPageSpread = nextVal;
+                                _appendixIndex = -1;
+                              });
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (!mounted || !_pageController.hasClients) return;
+                                final int targetIdx = nextVal
+                                    ? ((_currentPage - 1) ~/ 2).clamp(0, 301)
+                                    : (_currentPage - 1).clamp(0, 603);
+                                _pageController.jumpToPage(targetIdx);
+                              });
+                            },
+                          ),
                         IconButton(
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(minWidth: 30, minHeight: 36),
@@ -8499,6 +8739,8 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 ),
             ],
           ),
+              ),
+            ),
           ),
         ),
       ),
