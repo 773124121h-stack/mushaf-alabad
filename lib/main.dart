@@ -158,8 +158,9 @@ class _MushafLaunchHostState extends State<_MushafLaunchHost> {
 
   @override
   Widget build(BuildContext context) {
-    final screenW = MediaQuery.of(context).size.width;
-    final cardW = (screenW * 0.76).clamp(240.0, 320.0);
+    final screenSize = MediaQuery.of(context).size;
+    final bool isWideDesktop = screenSize.width >= 850 && screenSize.height >= 520;
+    final cardW = (screenSize.width * 0.76).clamp(240.0, 320.0);
 
     return Stack(
       children: [
@@ -177,15 +178,37 @@ class _MushafLaunchHostState extends State<_MushafLaunchHost> {
                   child: Directionality(
                     textDirection: TextDirection.rtl,
                     child: Container(
-                      color: const Color(0xFFFAF6EB),
+                      color: isWideDesktop ? const Color(0xFF0B3B2E) : const Color(0xFFFAF6EB),
                       child: SafeArea(
-                        child: Image.asset(
-                          _coverAsset,
-                          width: double.infinity,
-                          height: double.infinity,
-                          fit: BoxFit.fill,
-                          errorBuilder: (_, __, ___) => _buildFallbackCard(cardW),
-                        ),
+                        child: isWideDesktop
+                            ? Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withOpacity(0.45),
+                                          blurRadius: 28,
+                                          offset: const Offset(0, 10),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Image.asset(
+                                      _coverAsset,
+                                      fit: BoxFit.contain,
+                                      errorBuilder: (_, __, ___) => _buildFallbackCard(cardW),
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : Image.asset(
+                                _coverAsset,
+                                width: double.infinity,
+                                height: double.infinity,
+                                fit: BoxFit.fill,
+                                errorBuilder: (_, __, ___) => _buildFallbackCard(cardW),
+                              ),
                       ),
                     ),
                   ),
