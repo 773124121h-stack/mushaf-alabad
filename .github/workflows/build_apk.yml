@@ -313,6 +313,12 @@ jobs:
                   var el = document.getElementById('alabad-splash');
                   if (el) { el.classList.add('hide'); setTimeout(function(){ el.remove(); }, 500); }
                 });
+                window.addEventListener('wheel', function(e) {
+                  if (e.ctrlKey) { e.preventDefault(); }
+                }, { passive: false });
+                window.addEventListener('contextmenu', function(e) {
+                  e.preventDefault();
+                });
               </script>'''
               if "alabad-splash" not in html:
                   html = html.replace("</head>", splash_style + "\n</head>", 1)

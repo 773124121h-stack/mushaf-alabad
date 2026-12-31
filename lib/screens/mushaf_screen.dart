@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/gestures.dart' show PointerScrollEvent;
+import 'package:flutter/gestures.dart' show GestureBinding, PointerScrollEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -57,9 +57,10 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   bool _showSideRibbon = true;
   bool _landscapeReading = false;
   bool _desktopTwoPageSpread = false;
+  bool _desktopSpreadFitWidth = false;
   bool _desktopFitWidth = false;
   double _desktopZoom = 1.0;
-  final TransformationController _desktopTransformCtrl = TransformationController();
+  Offset _desktopPan = Offset.zero;
   final FocusNode _readerFocusNode = FocusNode();
   bool _hideStatusBar = false; // الشريطة الحمراء للوجه الأيمن/الأيسر
   bool _usePlainEdition = false; // التبديل بين مصحف العابد بدون رسم (افتراضي) وبالرسم
@@ -644,7 +645,6 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     _audio.dispose();
     _scrollAudioDebounce?.cancel();
     _barsAutoHideTimer?.cancel();
-    _desktopTransformCtrl.dispose();
     _readerFocusNode.dispose();
     _previousPageTimer?.cancel();
     _autoScrollTimer?.cancel();
@@ -689,29 +689,51 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     return sz.width >= 850 && sz.height >= 520;
   }
 
+  Offset _clampDesktopPan(Offset pan, double zoom) {
+    if (zoom <= 1.01) return Offset.zero;
+    final sz = MediaQuery.of(context).size;
+    final double minX = sz.width * (1.0 - zoom);
+    final double minY = sz.height * (1.0 - zoom);
+    return Offset(
+      pan.dx.clamp(minX, 0.0),
+      pan.dy.clamp(minY, 0.0),
+    );
+  }
+
   void _setDesktopZoom(double zoom) {
+    final double oldZ = _desktopZoom;
     final double z = zoom.clamp(1.0, 3.0);
-    if ((z - _desktopZoom).abs() < 0.005) return;
-    _desktopZoom = z;
+    if ((z - oldZ).abs() < 0.005) return;
+    final sz = MediaQuery.of(context).size;
     if (z <= 1.01) {
-      _desktopTransformCtrl.value = Matrix4.identity();
+      _desktopZoom = 1.0;
+      _desktopPan = Offset.zero;
     } else {
-      final sz = MediaQuery.of(context).size;
-      final tx = (sz.width * (1.0 - z)) / 2.0;
-      final ty = (sz.height * (1.0 - z)) / 2.0;
-      _desktopTransformCtrl.value = Matrix4.identity()
-        ..translate(tx, ty)
-        ..scale(z);
+      // الحفاظ على نقطة المنتصف الحالية عند التكبير/التصغير
+      final double cx = (sz.width / 2.0 - _desktopPan.dx) / oldZ;
+      final double cy = (sz.height / 2.0 - _desktopPan.dy) / oldZ;
+      final Offset nextPan = Offset(sz.width / 2.0 - cx * z, sz.height / 2.0 - cy * z);
+      _desktopZoom = z;
+      _desktopPan = _clampDesktopPan(nextPan, z);
     }
     if (mounted) setState(() {});
   }
 
+  void _panDesktopBy(Offset delta) {
+    if (_desktopZoom <= 1.01) return;
+    final Offset next = _clampDesktopPan(_desktopPan + delta, _desktopZoom);
+    if (next == _desktopPan) return;
+    setState(() => _desktopPan = next);
+  }
+
   void _setDesktopViewMode(String mode) {
-    final bool nextTwoPage = mode == 'spread';
+    final bool nextTwoPage = mode == 'spread' || mode == 'spread_fit';
+    final bool nextSpreadFit = mode == 'spread_fit';
     final bool nextFitWidth = mode == 'fit_width';
     _setDesktopZoom(1.0);
     setState(() {
       _desktopTwoPageSpread = nextTwoPage;
+      _desktopSpreadFitWidth = nextSpreadFit;
       _desktopFitWidth = nextFitWidth;
       if (nextTwoPage) {
         _appendixIndex = -1;
@@ -792,21 +814,44 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
 
   Widget _wrapDesktopZoom(Widget child) {
     if (!_isWideDesktop(context)) return child;
+    final bool zoomed = _desktopZoom > 1.01;
+    final Matrix4 matrix = zoomed
+        ? (Matrix4.identity()
+          ..translate(_desktopPan.dx, _desktopPan.dy)
+          ..scale(_desktopZoom))
+        : Matrix4.identity();
     return Listener(
       onPointerSignal: (event) {
-        if (event is PointerScrollEvent && HardwareKeyboard.instance.isControlPressed) {
-          final delta = event.scrollDelta.dy < 0 ? 0.15 : -0.15;
-          _setDesktopZoom(_desktopZoom + delta);
+        if (event is PointerScrollEvent) {
+          final bool ctrl = HardwareKeyboard.instance.isControlPressed ||
+              HardwareKeyboard.instance.isMetaPressed;
+          if (ctrl) {
+            GestureBinding.instance.pointerSignalResolver.register(event, (e) {
+              final se = e as PointerScrollEvent;
+              final delta = se.scrollDelta.dy < 0 ? 0.2 : -0.2;
+              _setDesktopZoom(_desktopZoom + delta);
+            });
+          } else if (zoomed) {
+            GestureBinding.instance.pointerSignalResolver.register(event, (e) {
+              final se = e as PointerScrollEvent;
+              final bool shift = HardwareKeyboard.instance.isShiftPressed;
+              final double dx = shift ? -se.scrollDelta.dy : -se.scrollDelta.dx;
+              final double dy = shift ? 0.0 : -se.scrollDelta.dy;
+              _panDesktopBy(Offset(dx, dy));
+            });
+          }
         }
       },
-      child: InteractiveViewer(
-        transformationController: _desktopTransformCtrl,
-        panEnabled: _desktopZoom > 1.01,
-        scaleEnabled: false,
-        minScale: 1.0,
-        maxScale: 3.0,
-        boundaryMargin: const EdgeInsets.all(500),
-        child: child,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onPanUpdate: zoomed ? (d) => _panDesktopBy(d.delta) : null,
+        child: ClipRect(
+          child: Transform(
+            transform: matrix,
+            alignment: Alignment.topLeft,
+            child: child,
+          ),
+        ),
       ),
     );
   }
@@ -6162,6 +6207,41 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 _barsAutoHideTimer?.cancel();
               }
             },
+            onDoubleTapDown: (details) {
+              final hit = _hitTestAyah(details.localPosition, sz, boxes);
+              if (hit != null) {
+                final found = QuranDataService.instance.findAyah(pageNum, hit.surah, hit.ayah);
+                if (found != null) {
+                  HapticFeedback.mediumImpact();
+                  setState(() {
+                    _selectedAyah = found;
+                    _showBars = true;
+                  });
+                  _recordStoppedAyah(found);
+                  if (_isPlaying) {
+                    _jumpAudioToHit(pageNum, hit);
+                  }
+                }
+              }
+            },
+            onDoubleTap: () {},
+            onSecondaryTapDown: (details) {
+              final hit = _hitTestAyah(details.localPosition, sz, boxes);
+              if (hit != null) {
+                final found = QuranDataService.instance.findAyah(pageNum, hit.surah, hit.ayah);
+                if (found != null) {
+                  HapticFeedback.mediumImpact();
+                  setState(() {
+                    _selectedAyah = found;
+                    _showBars = true;
+                  });
+                  _recordStoppedAyah(found);
+                  if (_isPlaying) {
+                    _jumpAudioToHit(pageNum, hit);
+                  }
+                }
+              }
+            },
             onLongPressStart: (details) {
               final hit = _hitTestAyah(details.localPosition, sz, boxes);
               if (hit != null) {
@@ -6362,6 +6442,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
         );
       }
       if (isWideDesktop) {
+        final bool spreadFit = isSpreadHalf && _desktopSpreadFitWidth;
         final Widget centeredClean = Container(
           color: _pageBgColor(),
           alignment: desktopAlignment ?? Alignment.center,
@@ -6372,7 +6453,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 : const BoxDecoration(
                     boxShadow: [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 4))],
                   ),
-            child: FittedBox(fit: BoxFit.contain, child: cleanInner),
+            child: FittedBox(fit: spreadFit ? BoxFit.fitWidth : BoxFit.contain, child: cleanInner),
           ),
         );
         return _pinchZoomEnabled && !isSpreadHalf
@@ -6411,6 +6492,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       );
     }
     if (isWideDesktop) {
+      final bool spreadFit = isSpreadHalf && _desktopSpreadFitWidth;
       final Widget centeredFrame = Container(
         color: _pageBgColor(),
         alignment: desktopAlignment ?? Alignment.center,
@@ -6421,7 +6503,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               : const BoxDecoration(
                   boxShadow: [BoxShadow(color: Color(0x33000000), blurRadius: 18, offset: Offset(0, 4))],
                 ),
-          child: FittedBox(fit: BoxFit.contain, child: fullFrame),
+          child: FittedBox(fit: spreadFit ? BoxFit.fitWidth : BoxFit.contain, child: fullFrame),
         ),
       );
       return _pinchZoomEnabled && !isSpreadHalf
@@ -7701,12 +7783,23 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                         ),
                         ChoiceChip(
                           label: const Text('مصحف مفتوح (صفحتان)'),
-                          selected: _desktopTwoPageSpread,
+                          selected: _desktopTwoPageSpread && !_desktopSpreadFitWidth,
                           selectedColor: const Color(0xFFD4AF37),
-                          labelStyle: TextStyle(color: _desktopTwoPageSpread ? const Color(0xFF07261E) : Colors.white, fontWeight: FontWeight.bold),
+                          labelStyle: TextStyle(color: (_desktopTwoPageSpread && !_desktopSpreadFitWidth) ? const Color(0xFF07261E) : Colors.white, fontWeight: FontWeight.bold),
                           backgroundColor: const Color(0xFF174538),
                           onSelected: (_) {
                             _setDesktopViewMode('spread');
+                            setSheetState(() {});
+                          },
+                        ),
+                        ChoiceChip(
+                          label: const Text('مصحف مفتوح (ملء العرض)'),
+                          selected: _desktopTwoPageSpread && _desktopSpreadFitWidth,
+                          selectedColor: const Color(0xFFD4AF37),
+                          labelStyle: TextStyle(color: (_desktopTwoPageSpread && _desktopSpreadFitWidth) ? const Color(0xFF07261E) : Colors.white, fontWeight: FontWeight.bold),
+                          backgroundColor: const Color(0xFF174538),
+                          onSelected: (_) {
+                            _setDesktopViewMode('spread_fit');
                             setSheetState(() {});
                           },
                         ),
@@ -8015,6 +8108,11 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 const SingleActivator(LogicalKeyboardKey.pageDown): () => _turnPageByDelta(1),
                 const SingleActivator(LogicalKeyboardKey.arrowRight): () => _turnPageByDelta(-1),
                 const SingleActivator(LogicalKeyboardKey.pageUp): () => _turnPageByDelta(-1),
+                const SingleActivator(LogicalKeyboardKey.arrowUp): () => _panDesktopBy(const Offset(0, 90)),
+                const SingleActivator(LogicalKeyboardKey.arrowDown): () => _panDesktopBy(const Offset(0, -90)),
+                const SingleActivator(LogicalKeyboardKey.equal, control: true): () => _setDesktopZoom(_desktopZoom + 0.2),
+                const SingleActivator(LogicalKeyboardKey.minus, control: true): () => _setDesktopZoom(_desktopZoom - 0.2),
+                const SingleActivator(LogicalKeyboardKey.digit0, control: true): () => _setDesktopZoom(1.0),
               },
               child: Focus(
                 focusNode: _readerFocusNode,
@@ -8102,6 +8200,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                     : (_isWideDesktop(context) && _desktopTwoPageSpread)
                         ? PageView.builder(
                             controller: _pageController,
+                            physics: _desktopZoom > 1.01 ? const NeverScrollableScrollPhysics() : null,
                             scrollDirection: Axis.horizontal,
                             itemCount: 302,
                             onPageChanged: (spreadIdx) {
@@ -8116,66 +8215,83 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                             itemBuilder: (_, spreadIdx) {
                               final rightPage = spreadIdx * 2 + 1;
                               final leftPage = spreadIdx * 2 + 2;
-                              return Container(
-                                color: _pageBgColor(),
-                                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 0),
-                                child: Stack(
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: _buildPageCard(
-                                            rightPage,
-                                            filter,
-                                            playingAyah,
-                                            continuous: false,
-                                            desktopAlignment: Alignment.centerLeft,
-                                            isSpreadHalf: true,
-                                          ),
+                              final Widget spreadBody = Stack(
+                                children: [
+                                  Row(
+                                    crossAxisAlignment: _desktopSpreadFitWidth
+                                        ? CrossAxisAlignment.start
+                                        : CrossAxisAlignment.center,
+                                    children: [
+                                      Expanded(
+                                        child: _buildPageCard(
+                                          rightPage,
+                                          filter,
+                                          playingAyah,
+                                          continuous: false,
+                                          desktopAlignment: _desktopSpreadFitWidth
+                                              ? Alignment.topLeft
+                                              : Alignment.centerLeft,
+                                          isSpreadHalf: true,
                                         ),
-                                        Expanded(
-                                          child: leftPage <= 604
-                                              ? _buildPageCard(
-                                                  leftPage,
-                                                  filter,
-                                                  playingAyah,
-                                                  continuous: false,
-                                                  desktopAlignment: Alignment.centerRight,
-                                                  isSpreadHalf: true,
-                                                )
-                                              : const SizedBox.shrink(),
-                                        ),
-                                      ],
-                                    ),
-                                    // ظل خفيف لثنية كعب المصحف في المنتصف
-                                    Positioned.fill(
-                                      child: IgnorePointer(
-                                        child: Center(
-                                          child: Container(
-                                            width: 22,
-                                            decoration: const BoxDecoration(
-                                              gradient: LinearGradient(
-                                                colors: [
-                                                  Color(0x00000000),
-                                                  Color(0x28000000),
-                                                  Color(0x44000000),
-                                                  Color(0x28000000),
-                                                  Color(0x00000000),
-                                                ],
-                                                stops: [0.0, 0.35, 0.5, 0.65, 1.0],
-                                              ),
+                                      ),
+                                      Expanded(
+                                        child: leftPage <= 604
+                                            ? _buildPageCard(
+                                                leftPage,
+                                                filter,
+                                                playingAyah,
+                                                continuous: false,
+                                                desktopAlignment: _desktopSpreadFitWidth
+                                                    ? Alignment.topRight
+                                                    : Alignment.centerRight,
+                                                isSpreadHalf: true,
+                                              )
+                                            : const SizedBox.shrink(),
+                                      ),
+                                    ],
+                                  ),
+                                  // ظل خفيف لثنية كعب المصحف في المنتصف
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: Center(
+                                        child: Container(
+                                          width: 22,
+                                          decoration: const BoxDecoration(
+                                            gradient: LinearGradient(
+                                              colors: [
+                                                Color(0x00000000),
+                                                Color(0x28000000),
+                                                Color(0x44000000),
+                                                Color(0x28000000),
+                                                Color(0x00000000),
+                                              ],
+                                              stops: [0.0, 0.35, 0.5, 0.65, 1.0],
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ],
+                                  ),
+                                ],
+                              );
+                              return Container(
+                                color: _pageBgColor(),
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: _desktopSpreadFitWidth ? 0 : 20,
+                                  vertical: 0,
                                 ),
+                                child: _desktopSpreadFitWidth
+                                    ? SingleChildScrollView(
+                                        padding: const EdgeInsets.only(bottom: 16),
+                                        child: spreadBody,
+                                      )
+                                    : spreadBody,
                               );
                             },
                           )
                         : PageView.builder(
                             controller: _pageController,
+                            physics: (_isWideDesktop(context) && _desktopZoom > 1.01) ? const NeverScrollableScrollPhysics() : null,
                             scrollDirection: _scrollMode == 'vertical_page' ? Axis.vertical : Axis.horizontal,
                             itemCount: 604 + _kMushafAppendices.length + 1,
                             onPageChanged: _onPageChanged,
@@ -8771,7 +8887,9 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                             onPressed: () {
                               if (!_desktopTwoPageSpread && !_desktopFitWidth) {
                                 _setDesktopViewMode('spread');
-                              } else if (_desktopTwoPageSpread) {
+                              } else if (_desktopTwoPageSpread && !_desktopSpreadFitWidth) {
+                                _setDesktopViewMode('spread_fit');
+                              } else if (_desktopTwoPageSpread && _desktopSpreadFitWidth) {
                                 _setDesktopViewMode('fit_width');
                               } else {
                                 _setDesktopViewMode('single');
