@@ -280,7 +280,7 @@ class NativeBridgeService {
   }
 
   Future<bool> scheduleCustomAlarms(List<Map<String, dynamic>> alarms) async {
-    if (!_isAndroid) return false;
+    if (kIsWeb) return false;
     try {
       final ok = await _nativeChannel.invokeMethod<bool>('scheduleCustomAlarms', {
         'alarmsJson': jsonEncode(alarms),
