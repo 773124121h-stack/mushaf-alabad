@@ -347,12 +347,12 @@ class _AsmaPlaybackController extends ChangeNotifier {
     final usableMs = (totalMs - introMs - outroMs).clamp(1000, totalMs);
     final posMs = (position.inMilliseconds - introMs).clamp(0, usableMs);
     final idx = ((posMs / usableMs) * kAsma99Names.length).floor().clamp(0, kAsma99Names.length - 1);
-    activeNameIndex = idx;
+    activeNameIndex = null; // تم إلغاء التأشير التلقائي غير الدقيق أثناء الصوت
   }
 
   Future<void> seekToNameIndex(int index, {required BuildContext context}) async {
     final clamped = index.clamp(0, kAsma99Names.length - 1);
-    activeNameIndex = clamped;
+    activeNameIndex = null; // تم إلغاء التأشير التلقائي غير الدقيق أثناء الصوت
     _safeNotify();
     if (!playing && duration.inMilliseconds <= 0) {
       await togglePlay(context);

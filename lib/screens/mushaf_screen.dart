@@ -13,6 +13,8 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../data/madinah_index.dart';
 import '../data/quran_topics_index.dart';
+import '../data/asbab_nuzul_data.dart';
+import 'hifz_quiz_screen.dart';
 import '../services/audio_service.dart';
 import '../services/quran_data_service.dart';
 import '../services/storage_service.dart';
@@ -2164,11 +2166,128 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
             );
           }
 
+          Widget buildAsbabTab() {
+            final exact = findAsbabForAyah(activeAyah.surah, activeAyah.ayah);
+            final surahItems = findAsbabForSurah(activeAyah.surah);
+            final sName = surahNameByNumber(activeAyah.surah);
+
+            Widget asbabCard(AsbabNuzulItem item, {bool highlight = false}) => Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: cardBg,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: highlight ? const Color(0xFFD4AF37) : (isDark ? Colors.white12 : const Color(0x330B3B2E)),
+                      width: highlight ? 1.5 : 1,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: highlight ? const Color(0xFF0B3B2E) : const Color(0x220B3B2E),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              'سورة $sName — آية ${item.ayah}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: highlight ? const Color(0xFFE5C158) : const Color(0xFF0B3B2E),
+                              ),
+                            ),
+                          ),
+                          if (highlight) ...[
+                            const SizedBox(width: 8),
+                            const Text(
+                              'الآية الحالية',
+                              style: TextStyle(fontSize: 11, color: Color(0xFFD4AF37), fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      SelectableText(
+                        item.reason,
+                        textAlign: TextAlign.justify,
+                        style: TextStyle(color: textColor, fontSize: 13.5, height: 1.65),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.menu_book_outlined, size: 15, color: Color(0xFFD4AF37)),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'المصدر والمرجع: ${item.source}',
+                              style: TextStyle(color: subTextColor, fontSize: 11.5, height: 1.45),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (exact != null)
+                    asbabCard(exact, highlight: true)
+                  else
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: cardBg,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: isDark ? Colors.white12 : Colors.black12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'لا يوجد سبب نزول صحيح خاص مسجّل للآية ${activeAyah.ayah} من سورة $sName.',
+                            style: TextStyle(color: textColor, fontWeight: FontWeight.bold, fontSize: 13.5, height: 1.5),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'نقتصر هنا على أسباب النزول الثابتة في الصحيحين والسنن المعتمدة مع ذكر المصدر والمرجع دون روايات ضعيفة.',
+                            style: TextStyle(color: subTextColor, fontSize: 12, height: 1.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (surahItems.any((e) => exact == null || e.ayah != exact.ayah)) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8, top: 4),
+                      child: Text(
+                        'أسباب نزول أخرى صحيحة في سورة $sName (${surahItems.length})',
+                        style: TextStyle(color: textColor, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                    ),
+                    ...surahItems
+                        .where((e) => exact == null || e.ayah != exact.ayah)
+                        .map((e) => asbabCard(e)),
+                  ],
+                ],
+              ),
+            );
+          }
+
           return Directionality(
             textDirection: TextDirection.rtl,
             child: DefaultTabController(
-              length: 5,
-              initialIndex: initialTab.clamp(0, 4),
+              length: 6,
+              initialIndex: initialTab.clamp(0, 5),
               child: DraggableScrollableSheet(
                 expand: false,
                 initialChildSize: 0.66,
@@ -2287,12 +2406,13 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                         border: Border(bottom: BorderSide(color: isDark ? Colors.white12 : Colors.black12)),
                       ),
                       child: TabBar(
-                        isScrollable: false,
+                        isScrollable: true,
+                        tabAlignment: TabAlignment.start,
                         labelColor: const Color(0xFF0B3B2E),
                         unselectedLabelColor: subTextColor,
                         indicatorColor: const Color(0xFFD4AF37),
                         indicatorWeight: 3,
-                        labelPadding: EdgeInsets.zero,
+                        labelPadding: const EdgeInsets.symmetric(horizontal: 12),
                         labelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
                         unselectedLabelStyle: const TextStyle(fontSize: 12),
                         tabs: const [
@@ -2301,6 +2421,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                           Tab(text: 'الإعراب'),
                           Tab(text: 'المتشابهات'),
                           Tab(text: 'التجويد'),
+                          Tab(text: 'أسباب النزول'),
                         ],
                       ),
                     ),
@@ -2339,6 +2460,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                           ),
                           buildMutashabihatTab(),
                           buildTajweedTab(),
+                          buildAsbabTab(),
                         ],
                       ),
                     ),
@@ -5495,6 +5617,20 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                     Navigator.pop(context);
                     _openReciterSheet();
                   }),
+                  _DrawerTile(
+                    icon: Icons.quiz_outlined,
+                    title: 'اختبار الحفظ والمراجعة (عشوائي)',
+                    onTap: () async {
+                      Navigator.pop(context);
+                      final jumpPage = await Navigator.push<int>(
+                        context,
+                        MaterialPageRoute(builder: (_) => const HifzQuizScreen()),
+                      );
+                      if (jumpPage != null && jumpPage >= 1 && jumpPage <= 604 && mounted) {
+                        _goToPage(jumpPage);
+                      }
+                    },
+                  ),
                   _DrawerTile(icon: Icons.event_repeat, title: 'خطط الختمة والورد اليومي', onTap: () {
                     Navigator.pop(context);
                     _openKhatmahScreen();
@@ -7185,13 +7321,16 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   }
 
 
-  void _openDailyProvision({int initialTab = 0}) {
-    Navigator.push(
+  Future<void> _openDailyProvision({int initialTab = 0}) async {
+    final jumpPage = await Navigator.push<int>(
       context,
       MaterialPageRoute(
         builder: (_) => DailyProvisionScreen(readingTheme: _readingTheme, initialTab: initialTab),
       ),
     );
+    if (jumpPage != null && jumpPage >= 1 && jumpPage <= 604 && mounted) {
+      _goToPage(jumpPage);
+    }
   }
 
   void _handleAppShortcut(String shortcut) {
@@ -8781,7 +8920,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                                       child: Text(
                                         _appendixIndex >= 0
                                             ? _kMushafAppendices[_appendixIndex].title
-                                            : 'سورة ${surah.name}',
+                                            : 'سورة ${surah.name} • ${surah.type}',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),

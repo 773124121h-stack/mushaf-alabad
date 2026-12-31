@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../data/adhkar_data.dart';
 import '../data/nawawi40_data.dart';
+import '../data/quran_stories_data.dart';
 import '../services/hijri_calendar_service.dart';
 import '../services/native_bridge_service.dart';
 import '../services/prayer_times_service.dart';
@@ -36,6 +37,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
   Set<int> _nawawiDone = {};
   String _nawawiQuery = '';
   int _nawawiFilter = 0; // 0=الكل، 1=غير مكتمل، 2=تمت قراءته/حفظه
+  String _storyFilter = 'all'; // 'all' | 'prophets' | 'quran'
 
   // الأذكار (كاملة / مختصرة)
   int _selectedDhikrCat = 0;
@@ -91,7 +93,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     final initH = HijriCalendarService.fromGregorian(DateTime.now(), dayOffset: 0);
     _viewHijriYear = initH.year;
     _viewHijriMonth = initH.month;
-    _tabCtrl = TabController(length: 6, vsync: this, initialIndex: widget.initialTab.clamp(0, 5));
+    _tabCtrl = TabController(length: 7, vsync: this, initialIndex: widget.initialTab.clamp(0, 6));
     _tabCtrl.addListener(_onTabChanged);
     _loadPrefs();
     _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -223,13 +225,20 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
       intervalHours: _wIntervalHours,
       widgetTheme: _wTheme,
       hijriDate: hijri.formatted,
-      gregorianDate: HijriCalendarService.formatGregorian(now),
+      gregorianDate: '${now.day}/${now.month}/${now.year}',
       nextPrayerName: next.$1,
       nextPrayerTime: PrayerTimesService.formatTime12(next.$2),
       prayersSummary: summary,
       cityName: name,
       ayahTexts: kWidgetAyahs.map((e) => e.text).toList(),
       ayahRefs: kWidgetAyahs.map((e) => e.ref).toList(),
+      prayerSchedule: [
+        {'name': 'الفجر', 'hour': times.fajr.hour, 'minute': times.fajr.minute, 'label': PrayerTimesService.formatTime12(times.fajr)},
+        {'name': 'الظهر', 'hour': times.dhuhr.hour, 'minute': times.dhuhr.minute, 'label': PrayerTimesService.formatTime12(times.dhuhr)},
+        {'name': 'العصر', 'hour': times.asr.hour, 'minute': times.asr.minute, 'label': PrayerTimesService.formatTime12(times.asr)},
+        {'name': 'المغرب', 'hour': times.maghrib.hour, 'minute': times.maghrib.minute, 'label': PrayerTimesService.formatTime12(times.maghrib)},
+        {'name': 'العشاء', 'hour': times.isha.hour, 'minute': times.isha.minute, 'label': PrayerTimesService.formatTime12(times.isha)},
+      ],
       forceNextAyah: forceNextAyah,
     );
   }
@@ -272,6 +281,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
               Tab(icon: Icon(Icons.calendar_month_outlined, size: 18), text: 'التقويم الهجري'),
               Tab(icon: Icon(Icons.widgets_outlined, size: 18), text: 'ودجت الشاشة'),
               Tab(icon: Icon(Icons.auto_stories_outlined, size: 18), text: 'الأربعون النووية'),
+            Tab(icon: Icon(Icons.menu_book_outlined, size: 18), text: 'قصص القرآن'),
             ],
           ),
         ),
@@ -291,6 +301,7 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
               _buildHijriCalendarTab(),
               _buildWidgetSettingsTab(),
               _buildNawawi40Tab(),
+              _buildQuranStoriesTab(),
             ],
           ),
               ),
@@ -1718,6 +1729,147 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
   // ═══════════════════════════════════════════════════════
   // 6. الأربعون النووية (42 حديثاً كاملاً بالتشكيل دون إنترنت)
   // ═══════════════════════════════════════════════════════
+  Widget _buildQuranStoriesTab() {
+    final filtered = kQuranStories.where((s) {
+      if (_storyFilter == 'all') return true;
+      return s.category == _storyFilter;
+    }).toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [Color(0xFF0B3B2E), Color(0xFF145240)]),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFD4AF37), width: 1.1),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'قصص الأنبياء وقصص من القرآن الكريم',
+                  style: TextStyle(color: Color(0xFFE5C158), fontWeight: FontWeight.bold, fontSize: 14.5),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'مقتصرة على ما ورد صريحاً في القرآن الكريم والصحيح الثابت مع توثيق المصدر أسفل كل قصة.',
+                  style: TextStyle(color: Colors.white70, fontSize: 11.5),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final opt in [('all', 'الكل (${kQuranStories.length})'), ('prophets', 'الأنبياء'), ('quran', 'قصص القرآن')])
+                      ChoiceChip(
+                        label: Text(opt.$2, style: const TextStyle(fontSize: 12)),
+                        selected: _storyFilter == opt.$1,
+                        selectedColor: const Color(0xFFD4AF37),
+                        labelStyle: TextStyle(
+                          color: _storyFilter == opt.$1 ? const Color(0xFF07261E) : Colors.white,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        backgroundColor: const Color(0xFF174538),
+                        onSelected: (_) => setState(() => _storyFilter = opt.$1),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 18),
+            itemCount: filtered.length,
+            itemBuilder: (_, idx) {
+              final s = filtered[idx];
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  color: _card,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0x44D4AF37)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: s.category == 'prophets' ? const Color(0xFF1B5E48) : const Color(0xFF4A3D17),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            s.category == 'prophets' ? 'نبي' : 'قرآن',
+                            style: const TextStyle(color: Color(0xFFE5C158), fontSize: 11, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            s.title,
+                            style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 15),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      s.summary,
+                      style: TextStyle(color: _txt, fontSize: 13.5, height: 1.75),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.all(9),
+                      decoration: BoxDecoration(
+                        color: _isDark ? const Color(0xFF103025) : const Color(0xFFF4EFE0),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        'العِبرة: ${s.lesson}',
+                        style: TextStyle(
+                          color: _isDark ? const Color(0xFFE5C158) : const Color(0xFF0B3B2E),
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          height: 1.55,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'المصدر والمرجع: ${s.source}',
+                      style: TextStyle(color: _subTxt, fontSize: 11.5, height: 1.45),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFD4AF37),
+                          side: const BorderSide(color: Color(0x88D4AF37)),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        ),
+                        onPressed: () => Navigator.pop(context, s.startPage),
+                        icon: const Icon(Icons.menu_book_outlined, size: 17),
+                        label: Text('اقرأ الآيات في المصحف (ص ${s.startPage})', style: const TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
   String _stripDiacritics(String s) {
     return s
         .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u06D6-\u06ED]'), '')
@@ -1763,9 +1915,60 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                     'متن الأربعين النووية الكامل',
                     style: TextStyle(color: Color(0xFFE5C158), fontWeight: FontWeight.bold, fontSize: 14.5),
                   ),
-                  Text(
-                    '$doneCount / $total',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '$doneCount / $total',
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                      if (doneCount > 0) ...[
+                        const SizedBox(width: 8),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () async {
+                            final ok = await showDialog<bool>(
+                              context: context,
+                              builder: (dCtx) => Directionality(
+                                textDirection: TextDirection.rtl,
+                                child: AlertDialog(
+                                  backgroundColor: const Color(0xFF0E2F25),
+                                  title: const Text('تصفير القراءة والحفظ', style: TextStyle(color: Color(0xFFE5C158), fontSize: 16)),
+                                  content: const Text(
+                                    'هل تريد تصفير جميع علامات القراءة والحفظ في الأربعين النووية؟',
+                                    style: TextStyle(color: Colors.white, fontSize: 14),
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.pop(dCtx, false),
+                                      child: const Text('إلغاء', style: TextStyle(color: Colors.white70)),
+                                    ),
+                                    ElevatedButton(
+                                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD4AF37), foregroundColor: const Color(0xFF07261E)),
+                                      onPressed: () => Navigator.pop(dCtx, true),
+                                      child: const Text('تصفير', style: TextStyle(fontWeight: FontWeight.bold)),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                            if (ok == true) {
+                              setState(() => _nawawiDone.clear());
+                              await _storage.saveNawawiDoneIds(_nawawiDone);
+                            }
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: Colors.white12,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: const Color(0x66E5C158)),
+                            ),
+                            child: const Text('تصفير', style: TextStyle(color: Color(0xFFE5C158), fontSize: 11.5, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ],
               ),

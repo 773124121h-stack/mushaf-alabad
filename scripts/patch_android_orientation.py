@@ -325,6 +325,10 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
                     editor.putString("next_prayer_time", call.argument<String>("nextPrayerTime") ?: "")
                     editor.putString("prayers_summary", call.argument<String>("prayersSummary") ?: "")
                     editor.putString("city_name", call.argument<String>("cityName") ?: "")
+                    val schedJson = call.argument<String>("prayerSchedule")
+                    if (!schedJson.isNullOrEmpty()) {{
+                        editor.putString("prayer_schedule_json", schedJson)
+                    }}
                     val texts = call.argument<List<String>>("ayahTexts")
                     val refs = call.argument<List<String>>("ayahRefs")
                     if (texts != null && refs != null && texts.isNotEmpty()) {{
@@ -339,6 +343,11 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
                     }}
                     editor.apply()
                     MushafWidgetProvider.refreshAllWidgets(this)
+                    result.success(true)
+                }}
+                "scheduleCustomAlarms" -> {{
+                    val raw = call.argument<String>("alarmsJson") ?: "[]"
+                    DailyRemindersReceiver.scheduleCustomAlarms(this, raw)
                     result.success(true)
                 }}
                 else -> result.notImplemented()
@@ -918,10 +927,36 @@ class MushafWidgetProvider : AppWidgetProvider() {{
             views.setTextViewText(R.id.widget_ayah_text, ayahText)
             views.setTextViewText(R.id.widget_ayah_ref, "— $ayahRef")
 
-            val hasPrayer = showPrayers && nextName.isNotEmpty()
+            var dynName = nextName
+            var dynTime = nextTime
+            try {{
+                val schedRaw = prefs.getString("prayer_schedule_json", "") ?: ""
+                if (schedRaw.isNotEmpty()) {{
+                    val arr = JSONArray(schedRaw)
+                    val nowCal = java.util.Calendar.getInstance()
+                    val nowMin = nowCal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + nowCal.get(java.util.Calendar.MINUTE)
+                    var found = false
+                    for (i in 0 until arr.length()) {{
+                        val o = arr.getJSONObject(i)
+                        val pMin = o.optInt("hour", 0) * 60 + o.optInt("minute", 0)
+                        if (pMin > nowMin) {{
+                            dynName = o.optString("name", dynName)
+                            dynTime = o.optString("label", dynTime)
+                            found = true
+                            break
+                        }}
+                    }}
+                    if (!found && arr.length() > 0) {{
+                        val first = arr.getJSONObject(0)
+                        dynName = first.optString("name", "الفجر")
+                        dynTime = first.optString("label", dynTime)
+                    }}
+                }}
+            }} catch (_: Exception) {{}}
+            val hasPrayer = showPrayers && dynName.isNotEmpty()
             views.setViewVisibility(R.id.widget_prayer_bar, if (hasPrayer) View.VISIBLE else View.GONE)
             if (hasPrayer) {{
-                views.setTextViewText(R.id.widget_prayer_text, "الصلاة القادمة: $nextName ($nextTime)")
+                views.setTextViewText(R.id.widget_prayer_text, "الصلاة القادمة: $dynName ($dynTime)")
             }}
 
             val openIntent = Intent(context, MainActivity::class.java).apply {{
@@ -1008,10 +1043,8 @@ widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
 
         <TextView
             android:id="@+id/widget_hijri"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:ellipsize="end"
             android:maxLines="1"
             android:shadowColor="#66000000"
             android:shadowDx="0"
@@ -1019,14 +1052,17 @@ widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
             android:shadowRadius="2"
             android:text="مصحف العابد"
             android:textColor="#E5C158"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_greg"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:paddingStart="6dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingStart="8dp"
             android:paddingEnd="6dp"
             android:text=""
             android:textColor="#CCFFFFFF"
@@ -1484,6 +1520,9 @@ import java.util.Calendar
 class DailyRemindersReceiver : BroadcastReceiver() {{
     companion object {{
         const val ACTION_DAILY_REMINDER = "com.alabad.mushaf.ACTION_DAILY_REMINDER"
+        const val ACTION_CUSTOM_ALARM = "com.alabad.mushaf.ACTION_CUSTOM_ALARM"
+        const val ACTION_ALARM_STOP = "com.alabad.mushaf.ACTION_ALARM_STOP"
+        const val ACTION_ALARM_SNOOZE = "com.alabad.mushaf.ACTION_ALARM_SNOOZE"
         private const val CH_ID = "mushaf_daily_reminders"
 
         fun scheduleAll(context: Context, reminders: List<Map<String, Any>>) {{
@@ -1575,14 +1614,93 @@ class DailyRemindersReceiver : BroadcastReceiver() {{
                 }}
             }} catch (_: Exception) {{}}
         }}
+        fun scheduleCustomAlarms(context: Context, alarmsJson: String) {{
+            val prefs = context.getSharedPreferences("mushaf_daily_reminders_prefs", Context.MODE_PRIVATE)
+            prefs.edit().putString("custom_alarms_json", alarmsJson).apply()
+            scheduleCustomFromSaved(context)
+        }}
+
+        fun scheduleCustomFromSaved(context: Context) {{
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            for (code in 9200..9220) {{
+                val ci = Intent(context, DailyRemindersReceiver::class.java).apply {{ action = ACTION_CUSTOM_ALARM }}
+                val pi = PendingIntent.getBroadcast(context, code, ci, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                am.cancel(pi)
+            }}
+            val prefs = context.getSharedPreferences("mushaf_daily_reminders_prefs", Context.MODE_PRIVATE)
+            val raw = prefs.getString("custom_alarms_json", "[]") ?: "[]"
+            val now = Calendar.getInstance()
+            try {{
+                val arr = JSONArray(raw)
+                for (i in 0 until minOf(arr.length(), 20)) {{
+                    val o = arr.getJSONObject(i)
+                    if (!o.optBoolean("enabled", true)) continue
+                    val id = 9200 + i
+                    val label = o.optString("label", "منبّه مصحف العابد")
+                    val hour = o.optInt("hour", 6)
+                    val minute = o.optInt("minute", 0)
+                    val cal = Calendar.getInstance().apply {{
+                        set(Calendar.HOUR_OF_DAY, hour)
+                        set(Calendar.MINUTE, minute)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                        if (!after(now)) add(Calendar.DAY_OF_YEAR, 1)
+                    }}
+                    val intent = Intent(context, DailyRemindersReceiver::class.java).apply {{
+                        action = ACTION_CUSTOM_ALARM
+                        putExtra("rem_id", id)
+                        putExtra("rem_title", label)
+                        putExtra("rem_body", "حان موعد: $label")
+                    }}
+                    val pi = PendingIntent.getBroadcast(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+                    }} else {{
+                        am.setExact(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+                    }}
+                }}
+            }} catch (_: Exception) {{}}
+        }}
     }}
 
     override fun onReceive(context: Context, intent: Intent) {{
         if (intent.action == Intent.ACTION_BOOT_COMPLETED) {{
             scheduleFromSaved(context)
+            scheduleCustomFromSaved(context)
             return
         }}
-        scheduleFromSaved(context)
+        val nmQuick = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        if (intent.action == ACTION_ALARM_STOP) {{
+            nmQuick?.cancel(intent.getIntExtra("rem_id", 9200))
+            return
+        }}
+        if (intent.action == ACTION_ALARM_SNOOZE) {{
+            val id = intent.getIntExtra("rem_id", 9200)
+            val title = intent.getStringExtra("rem_title") ?: "منبّه مصحف العابد"
+            nmQuick?.cancel(id)
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            if (am != null) {{
+                val snzIntent = Intent(context, DailyRemindersReceiver::class.java).apply {{
+                    action = ACTION_CUSTOM_ALARM
+                    putExtra("rem_id", id)
+                    putExtra("rem_title", title)
+                    putExtra("rem_body", "غفوة منبّه: $title")
+                }}
+                val snzPi = PendingIntent.getBroadcast(context, id + 300, snzIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                val trigger = System.currentTimeMillis() + 10L * 60L * 1000L
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, snzPi)
+                }} else {{
+                    am.setExact(AlarmManager.RTC_WAKEUP, trigger, snzPi)
+                }}
+            }}
+            return
+        }}
+        if (intent.action == ACTION_CUSTOM_ALARM) {{
+            scheduleCustomFromSaved(context)
+        }} else {{
+            scheduleFromSaved(context)
+        }}
         val id = intent.getIntExtra("rem_id", 9100)
         val title = intent.getStringExtra("rem_title") ?: "مصحف العابد"
         val body = intent.getStringExtra("rem_body") ?: ""
@@ -1610,13 +1728,28 @@ class DailyRemindersReceiver : BroadcastReceiver() {{
             Notification.Builder(context)
         }}
         @Suppress("DEPRECATION")
-        val notif = b
-            .setSmallIcon(context.applicationInfo.icon)
+        b.setSmallIcon(context.applicationInfo.icon)
             .setContentTitle(title)
             .setContentText(body)
             .setAutoCancel(true)
             .setContentIntent(pi)
-            .build()
+        if (intent.action == ACTION_CUSTOM_ALARM) {{
+            val stopIntent = Intent(context, DailyRemindersReceiver::class.java).apply {{
+                action = ACTION_ALARM_STOP
+                putExtra("rem_id", id)
+            }}
+            val stopPi = PendingIntent.getBroadcast(context, id + 100, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val snzIntent = Intent(context, DailyRemindersReceiver::class.java).apply {{
+                action = ACTION_ALARM_SNOOZE
+                putExtra("rem_id", id)
+                putExtra("rem_title", title)
+            }}
+            val snzPi = PendingIntent.getBroadcast(context, id + 200, snzIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            b.addAction(0, "إيقاف", stopPi)
+            b.addAction(0, "غفوة 10 د", snzPi)
+        }}
+        @Suppress("DEPRECATION")
+        val notif = b.build()
         nm.notify(id, notif)
     }}
 }}

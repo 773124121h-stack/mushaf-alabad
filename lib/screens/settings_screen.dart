@@ -6,8 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
-const int kCurrentAppBuildNumber = 73;
-const String kCurrentAppVersionLabel = 'V1.0.0 (بناء 73)';
+const int kCurrentAppBuildNumber = 74;
+const String kCurrentAppVersionLabel = 'V1.0.0 (بناء 74)';
 const String kItqanWebsiteUrl = 'https://itqan-tech.netlify.app';
 const String kVersionCheckUrl = 'https://itqan-tech.netlify.app/mushaf/version.json';
 

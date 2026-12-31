@@ -853,4 +853,21 @@ class StorageService {
     final p = await SharedPreferences.getInstance();
     await p.setStringList(_kNawawiDoneIds, ids.map((e) => '$e').toList());
   }
+
+  static const _kCustomAlarms = 'custom_alarms_v1';
+
+  Future<List<Map<String, dynamic>>> getCustomAlarms() async {
+    final raw = (await SharedPreferences.getInstance()).getString(_kCustomAlarms) ?? '[]';
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveCustomAlarms(List<Map<String, dynamic>> alarms) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kCustomAlarms, jsonEncode(alarms));
+  }
 }

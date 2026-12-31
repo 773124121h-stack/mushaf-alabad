@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
@@ -165,6 +166,7 @@ class NativeBridgeService {
     required String cityName,
     required List<String> ayahTexts,
     required List<String> ayahRefs,
+    List<Map<String, dynamic>>? prayerSchedule,
     bool forceNextAyah = false,
   }) async {
     if (kIsWeb) return false;
@@ -183,6 +185,7 @@ class NativeBridgeService {
         'cityName': cityName,
         'ayahTexts': ayahTexts,
         'ayahRefs': ayahRefs,
+        if (prayerSchedule != null) 'prayerSchedule': jsonEncode(prayerSchedule),
         'forceNextAyah': forceNextAyah,
       });
       return ok ?? false;
@@ -269,6 +272,18 @@ class NativeBridgeService {
     try {
       final ok = await _nativeChannel.invokeMethod<bool>('scheduleDailyReminders', {
         'reminders': reminders,
+      });
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> scheduleCustomAlarms(List<Map<String, dynamic>> alarms) async {
+    if (!_isAndroid) return false;
+    try {
+      final ok = await _nativeChannel.invokeMethod<bool>('scheduleCustomAlarms', {
+        'alarmsJson': jsonEncode(alarms),
       });
       return ok ?? false;
     } catch (_) {

@@ -29,6 +29,7 @@ class _NotificationsHubScreenState extends State<NotificationsHubScreen> {
 
   bool _loading = true;
   bool _saving = false;
+  List<Map<String, dynamic>> _customAlarms = [];
 
   // Master mute
   bool _mutedAll = false;
@@ -99,6 +100,7 @@ class _NotificationsHubScreenState extends State<NotificationsHubScreen> {
 
   Future<void> _loadAll() async {
     final muted = await _storage.getRemindersMuted();
+    final cAlarms = await _storage.getCustomAlarms();
     final city = await _storage.getPrayerCityId();
     final method = await _storage.getPrayerMethod();
     final useGps = await _storage.getPrayerUseGps();
@@ -137,6 +139,7 @@ class _NotificationsHubScreenState extends State<NotificationsHubScreen> {
     if (!mounted) return;
     setState(() {
       _mutedAll = muted;
+      _customAlarms = cAlarms;
       _cityId = city;
       _calcMethod = method;
       _useGps = useGps && lat != null && lng != null;
@@ -1172,6 +1175,137 @@ class _NotificationsHubScreenState extends State<NotificationsHubScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
+
+                    // ===== المنبّهات المخصّصة باسم من اختيار القارئ (إيقاف + غفوة 10 د) =====
+                    Card(
+                      color: _card,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: const BorderSide(color: Color(0x55D4AF37)),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.alarm_add, color: Color(0xFFD4AF37), size: 22),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'منبّهاتك المخصّصة (مع إيقاف وغفوة 10 د)',
+                                    style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 14),
+                                  ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () async {
+                                    final ctrl = TextEditingController();
+                                    TimeOfDay picked = const TimeOfDay(hour: 6, minute: 0);
+                                    final ok = await showDialog<bool>(
+                                      context: context,
+                                      builder: (dCtx) => StatefulBuilder(
+                                        builder: (dCtx, setD) => Directionality(
+                                          textDirection: TextDirection.rtl,
+                                          child: AlertDialog(
+                                            backgroundColor: const Color(0xFF0E2F25),
+                                            title: const Text('إضافة منبّه مخصّص', style: TextStyle(color: Color(0xFFE5C158), fontSize: 16)),
+                                            content: Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                TextField(
+                                                  controller: ctrl,
+                                                  style: const TextStyle(color: Colors.white),
+                                                  decoration: const InputDecoration(
+                                                    labelText: 'اسم المنبّه (مثال: قيام الليل، مراجعة)',
+                                                    labelStyle: TextStyle(color: Colors.white70, fontSize: 12.5),
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 12),
+                                                OutlinedButton.icon(
+                                                  style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFE5C158)),
+                                                  onPressed: () async {
+                                                    final t = await showTimePicker(context: dCtx, initialTime: picked);
+                                                    if (t != null) setD(() => picked = t);
+                                                  },
+                                                  icon: const Icon(Icons.access_time, size: 18),
+                                                  label: Text('الوقت: ${picked.hour.toString().padLeft(2, "0")}:${picked.minute.toString().padLeft(2, "0")}'),
+                                                ),
+                                              ],
+                                            ),
+                                            actions: [
+                                              TextButton(onPressed: () => Navigator.pop(dCtx, false), child: const Text('إلغاء', style: TextStyle(color: Colors.white70))),
+                                              ElevatedButton(
+                                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD4AF37), foregroundColor: const Color(0xFF07261E)),
+                                                onPressed: () => Navigator.pop(dCtx, true),
+                                                child: const Text('إضافة', style: TextStyle(fontWeight: FontWeight.bold)),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                    if (ok == true) {
+                                      final lbl = ctrl.text.trim().isEmpty ? 'منبّه مخصّص' : ctrl.text.trim();
+                                      setState(() {
+                                        _customAlarms.add({'label': lbl, 'hour': picked.hour, 'minute': picked.minute, 'enabled': true});
+                                      });
+                                      await _storage.saveCustomAlarms(_customAlarms);
+                                      await NativeBridgeService.instance.scheduleCustomAlarms(_customAlarms);
+                                    }
+                                    ctrl.dispose();
+                                  },
+                                  icon: const Icon(Icons.add, size: 18, color: Color(0xFFD4AF37)),
+                                  label: const Text('إضافة', style: TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold)),
+                                ),
+                              ],
+                            ),
+                            if (_customAlarms.isEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Text(
+                                  'أضف منبّهاً باسم من اختيارك (مثال: مراجعة سورة البقرة، الضحى، قيام الليل) مع أزرار إيقاف وغفوة.',
+                                  style: TextStyle(color: _subTxt, fontSize: 12),
+                                ),
+                              )
+                            else
+                              for (int i = 0; i < _customAlarms.length; i++)
+                                ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  dense: true,
+                                  title: Text('${_customAlarms[i]["label"]}', style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 13.5)),
+                                  subtitle: Text(
+                                    '${(_customAlarms[i]["hour"] as int).toString().padLeft(2, "0")}:${(_customAlarms[i]["minute"] as int).toString().padLeft(2, "0")} يومياً • إيقاف / غفوة 10 د',
+                                    style: TextStyle(color: _subTxt, fontSize: 11.5),
+                                  ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Switch(
+                                        activeColor: const Color(0xFFD4AF37),
+                                        value: (_customAlarms[i]['enabled'] as bool?) ?? true,
+                                        onChanged: (v) async {
+                                          setState(() => _customAlarms[i]['enabled'] = v);
+                                          await _storage.saveCustomAlarms(_customAlarms);
+                                          await NativeBridgeService.instance.scheduleCustomAlarms(_customAlarms);
+                                        },
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
+                                        onPressed: () async {
+                                          setState(() => _customAlarms.removeAt(i));
+                                          await _storage.saveCustomAlarms(_customAlarms);
+                                          await NativeBridgeService.instance.scheduleCustomAlarms(_customAlarms);
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
 
                     SizedBox(
                       height: 48,
