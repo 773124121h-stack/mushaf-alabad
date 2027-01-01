@@ -30,7 +30,10 @@ import '../services/tajweed_service.dart';
 import '../services/native_bridge_service.dart';
 import '../services/backup_service.dart';
 import '../services/prayer_times_service.dart';
+import '../services/hijri_calendar_service.dart';
+import '../data/adhkar_data.dart';
 import 'daily_provision_screen.dart';
+import 'ramadan_screen.dart';
 import 'ayah_card_sheet.dart';
 import 'notifications_hub_screen.dart';
 import 'settings_screen.dart';
@@ -63,6 +66,9 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
   bool _desktopFitWidth = false;
   double _desktopZoom = 1.0;
   Offset _desktopPan = Offset.zero;
+  final TransformationController _elderlyZoomCtrl = TransformationController();
+  double _elderlyZoomScale = 1.0;
+  bool get _isElderlyZoomed => _pinchZoomEnabled && _elderlyZoomScale > 1.05;
   final FocusNode _readerFocusNode = FocusNode();
   bool _hideStatusBar = false; // الشريطة الحمراء للوجه الأيمن/الأيسر
   bool _usePlainEdition = false; // التبديل بين مصحف العابد بدون رسم (افتراضي) وبالرسم
@@ -444,6 +450,205 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     });
     _scheduleBarsAutoHide();
     _checkAppUpdateSilently();
+    _syncWidgetOnLaunch();
+    _maybeShowOnboarding();
+  }
+
+  void _setElderlyZoom(double nextScale) {
+    final s = nextScale.clamp(1.0, 3.5);
+    if (s <= 1.02) {
+      _elderlyZoomCtrl.value = Matrix4.identity();
+      setState(() => _elderlyZoomScale = 1.0);
+    } else {
+      final size = MediaQuery.of(context).size;
+      final dx = (size.width * (1 - s)) / 2;
+      final dy = (size.height * (1 - s)) / 2;
+      _elderlyZoomCtrl.value = Matrix4.identity()
+        ..translate(dx, dy)
+        ..scale(s);
+      setState(() => _elderlyZoomScale = s);
+    }
+  }
+
+  void _openRamadanScreen() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => RamadanScreen(
+          readingTheme: _readingTheme,
+          currentMushafPage: _currentPage,
+          onOpenPage: (p) => _goToPage(p),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _syncWidgetOnLaunch() async {
+    if (kIsWeb) return;
+    try {
+      final showAyah = await _storage.getWidgetShowAyah();
+      final showDate = await _storage.getWidgetShowDate();
+      final showClock = await _storage.getWidgetShowClock();
+      final showRamadanCountdown = await _storage.getWidgetShowRamadanCountdown();
+      final showPrayers = await _storage.getWidgetShowPrayers();
+      final intervalHours = await _storage.getWidgetIntervalHours();
+      final widgetTheme = await _storage.getWidgetTheme();
+      final hOff = await _storage.getHijriDayOffset();
+      final cityId = await _storage.getPrayerCityId();
+      final method = await _storage.getPrayerMethod();
+      final useGps = await _storage.getPrayerUseGps();
+      final gpsLat = await _storage.getPrayerGpsLat();
+      final gpsLng = await _storage.getPrayerGpsLng();
+      final pOff = await _storage.getPrayerOffsets();
+
+      final now = DateTime.now();
+      final hijri = HijriCalendarService.fromGregorian(now, dayOffset: hOff);
+      final city = PrayerTimesService.findCity(cityId);
+      final lat = (useGps && gpsLat != null) ? gpsLat : city.lat;
+      final lng = (useGps && gpsLng != null) ? gpsLng : city.lng;
+      final tz = (useGps && gpsLat != null && gpsLng != null) ? null : city.tzOffset;
+      final name = (useGps && gpsLat != null && gpsLng != null) ? 'موقعك الحالي (GPS)' : '${city.name}، ${city.country}';
+
+      final times = PrayerTimesService.calculate(
+        date: now,
+        lat: lat,
+        lng: lng,
+        tzOffsetHours: tz,
+        method: method,
+        minuteOffsets: pOff,
+      );
+      final next = times.nextPrayer(now);
+      final summary =
+          'فجر ${PrayerTimesService.formatTime12(times.fajr)} • ظهر ${PrayerTimesService.formatTime12(times.dhuhr)} • عصر ${PrayerTimesService.formatTime12(times.asr)} • مغرب ${PrayerTimesService.formatTime12(times.maghrib)} • عشاء ${PrayerTimesService.formatTime12(times.isha)}';
+
+      await NativeBridgeService.instance.updateWidgetData(
+        showAyah: showAyah,
+        showDate: showDate,
+        showClock: showClock,
+        showRamadanCountdown: showRamadanCountdown,
+        hijriMonth: hijri.month,
+        showPrayers: showPrayers,
+        intervalHours: intervalHours,
+        widgetTheme: widgetTheme,
+        hijriDate: hijri.formatted,
+        gregorianDate: '${now.day}/${now.month}/${now.year}',
+        nextPrayerName: next.$1,
+        nextPrayerTime: PrayerTimesService.formatTime12(next.$2),
+        prayersSummary: summary,
+        cityName: name,
+        ayahTexts: kWidgetAyahs.map((e) => e.text).toList(),
+        ayahRefs: kWidgetAyahs.map((e) => e.ref).toList(),
+        prayerSchedule: [
+          {'name': 'الفجر', 'hour': times.fajr.hour, 'minute': times.fajr.minute, 'label': PrayerTimesService.formatTime12(times.fajr)},
+          {'name': 'الظهر', 'hour': times.dhuhr.hour, 'minute': times.dhuhr.minute, 'label': PrayerTimesService.formatTime12(times.dhuhr)},
+          {'name': 'العصر', 'hour': times.asr.hour, 'minute': times.asr.minute, 'label': PrayerTimesService.formatTime12(times.asr)},
+          {'name': 'المغرب', 'hour': times.maghrib.hour, 'minute': times.maghrib.minute, 'label': PrayerTimesService.formatTime12(times.maghrib)},
+          {'name': 'العشاء', 'hour': times.isha.hour, 'minute': times.isha.minute, 'label': PrayerTimesService.formatTime12(times.isha)},
+        ],
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _maybeShowOnboarding() async {
+    final seen = await _storage.getOnboardingSeen();
+    if (seen || !mounted) return;
+    await Future.delayed(const Duration(milliseconds: 900));
+    if (!mounted) return;
+    await _storage.saveOnboardingSeen(true);
+    int step = 0;
+    final slides = [
+      (
+        Icons.menu_book_outlined,
+        'مرحباً بك في مصحف العابد',
+        'مصحف مخطوط بيد الخطّاط عابد الأشول. انقر على أي آية لقراءة التفسير والإعراب وأسباب النزول الصحيحة أو الاستماع للتلاوة بصوت 20 قارئاً.',
+      ),
+      (
+        Icons.notifications_active_outlined,
+        'الزاد اليومي والأذان والمنبّهات',
+        'أذكار حصن المسلم، مواقيت الصلاة والقبلة، قصص القرآن الموثّقة، ويدجت الشاشة بالساعة الحية، ومنبّهاتك المخصّصة مع إيقاف وغفوة.',
+      ),
+      (
+        Icons.quiz_outlined,
+        'اختبار الحفظ والتكبير السلس لكبار السن',
+        'اختبر حفظك عشوائياً دون إنترنت من القائمة الجانبية، وفعّل «التكبير السلس لكبار السن» مع أزرار التكبير السريع (+ / -) لراحة العين.',
+      ),
+    ];
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setD) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            backgroundColor: const Color(0xFF0E2F25),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: const BorderSide(color: Color(0xFFD4AF37), width: 1.3),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircleAvatar(
+                  radius: 28,
+                  backgroundColor: const Color(0x28D4AF37),
+                  child: Icon(slides[step].$1, color: const Color(0xFFE5C158), size: 30),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  slides[step].$2,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Color(0xFFE5C158), fontWeight: FontWeight.bold, fontSize: 16.5),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  slides[step].$3,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, fontSize: 13.5, height: 1.65),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: List.generate(
+                    slides.length,
+                    (i) => Container(
+                      width: i == step ? 18 : 7,
+                      height: 7,
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      decoration: BoxDecoration(
+                        color: i == step ? const Color(0xFFD4AF37) : Colors.white24,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dCtx),
+                child: const Text('تخطي', style: TextStyle(color: Colors.white70)),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFD4AF37),
+                  foregroundColor: const Color(0xFF07261E),
+                ),
+                onPressed: () {
+                  if (step < slides.length - 1) {
+                    setD(() => step++);
+                  } else {
+                    Navigator.pop(dCtx);
+                  }
+                },
+                child: Text(step < slides.length - 1 ? 'التالي' : 'ابدأ القراءة',
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _checkAppUpdateSilently() async {
@@ -648,6 +853,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     _scrollAudioDebounce?.cancel();
     _barsAutoHideTimer?.cancel();
     _readerFocusNode.dispose();
+    _elderlyZoomCtrl.dispose();
     _previousPageTimer?.cancel();
     _autoScrollTimer?.cancel();
     _continuousScroll.dispose();
@@ -5144,6 +5350,14 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
               },
             ),
             _DrawerTile(
+              icon: Icons.nights_stay_outlined,
+              title: 'زاد رمضان (الختمة، الإمساكية، الأدعية، المنبّهات)',
+              onTap: () {
+                Navigator.pop(context);
+                _openRamadanScreen();
+              },
+            ),
+            _DrawerTile(
               icon: Icons.share,
               title: 'مشاركة الصفحة القرآنية كصورة',
               onTap: () {
@@ -6603,12 +6817,22 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
         ),
       );
       if (_pinchZoomEnabled) {
-        return InteractiveViewer(
-          minScale: 1.0,
-          maxScale: 3.5,
-          panEnabled: true,
-          scaleEnabled: true,
-          child: cleanWidget,
+        return GestureDetector(
+          onDoubleTap: () => _setElderlyZoom(_elderlyZoomScale > 1.2 ? 1.0 : 1.8),
+          child: InteractiveViewer(
+            transformationController: _elderlyZoomCtrl,
+            minScale: 1.0,
+            maxScale: 3.5,
+            panEnabled: _elderlyZoomScale > 1.05,
+            scaleEnabled: true,
+            onInteractionEnd: (_) {
+              final sc = _elderlyZoomCtrl.value.getMaxScaleOnAxis();
+              if ((sc - _elderlyZoomScale).abs() > 0.02) {
+                setState(() => _elderlyZoomScale = sc <= 1.03 ? 1.0 : sc);
+              }
+            },
+            child: cleanWidget,
+          ),
         );
       }
       return cleanWidget;
@@ -6617,7 +6841,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     // 3. الوضع العادي الافتراضي: الصفحة بإطارها الكامل بكافة تفاصيله تملأ واجهة الهاتف تماماً
     final Widget fullFrame = cropBox(outerBox.left, outerBox.top, outerBox.right, outerBox.bottom);
     if (useScrollFitWidth) {
-      return SingleChildScrollView(
+      final scrollView = SingleChildScrollView(
         padding: _splitTafsirMode
             ? EdgeInsets.only(bottom: MediaQuery.of(context).size.height * 0.40)
             : const EdgeInsets.symmetric(vertical: 6),
@@ -6626,6 +6850,26 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
           child: FittedBox(fit: BoxFit.fitWidth, child: fullFrame),
         ),
       );
+      if (_pinchZoomEnabled) {
+        return GestureDetector(
+          onDoubleTap: () => _setElderlyZoom(_elderlyZoomScale > 1.2 ? 1.0 : 1.8),
+          child: InteractiveViewer(
+            transformationController: _elderlyZoomCtrl,
+            minScale: 1.0,
+            maxScale: 3.5,
+            panEnabled: _elderlyZoomScale > 1.05,
+            scaleEnabled: true,
+            onInteractionEnd: (_) {
+              final sc = _elderlyZoomCtrl.value.getMaxScaleOnAxis();
+              if ((sc - _elderlyZoomScale).abs() > 0.02) {
+                setState(() => _elderlyZoomScale = sc <= 1.03 ? 1.0 : sc);
+              }
+            },
+            child: scrollView,
+          ),
+        );
+      }
+      return scrollView;
     }
     if (isWideDesktop) {
       final bool spreadFit = isSpreadHalf && _desktopSpreadFitWidth;
@@ -6654,12 +6898,22 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       ),
     );
     if (_pinchZoomEnabled) {
-      return InteractiveViewer(
-        minScale: 1.0,
-        maxScale: 3.5,
-        panEnabled: true,
-        scaleEnabled: true,
-        child: frameWidget,
+      return GestureDetector(
+        onDoubleTap: () => _setElderlyZoom(_elderlyZoomScale > 1.2 ? 1.0 : 1.8),
+        child: InteractiveViewer(
+          transformationController: _elderlyZoomCtrl,
+          minScale: 1.0,
+          maxScale: 3.5,
+          panEnabled: _elderlyZoomScale > 1.05,
+          scaleEnabled: true,
+          onInteractionEnd: (_) {
+            final sc = _elderlyZoomCtrl.value.getMaxScaleOnAxis();
+            if ((sc - _elderlyZoomScale).abs() > 0.02) {
+              setState(() => _elderlyZoomScale = sc <= 1.03 ? 1.0 : sc);
+            }
+          },
+          child: frameWidget,
+        ),
       );
     }
     return frameWidget;
@@ -8052,6 +8306,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     if (q.length < 2) return const [];
     final all = <(List<String>, IconData, String, VoidCallback)>[
       (['مسبحة', 'تسبيح', 'سبحة'], Icons.fingerprint, 'المسبحة الرقمية (الزاد اليومي)', () => _openDailyProvision(initialTab: 1)),
+      (['رمضان', 'زاد رمضان', 'امساكية', 'إمساكية', 'سحور', 'افطار', 'إفطار', 'زكاة الفطر', 'ليلة القدر'], Icons.nights_stay_outlined, 'زاد رمضان (الختمة والإمساكية والأدعية)', () => _openRamadanScreen()),
       (['اذكار', 'أذكار', 'حصن', 'صباح', 'مساء'], Icons.wb_sunny_outlined, 'أذكار حصن المسلم (15 باباً)', () => _openDailyProvision(initialTab: 0)),
       (['قبلة', 'بوصلة', 'صلاة', 'مواقيت', 'أذان', 'اذان'], Icons.explore_outlined, 'مواقيت الصلاة، القبلة والأذان', () => _openDailyProvision(initialTab: 2)),
       (['تقويم', 'هجري', 'تاريخ'], Icons.calendar_month, 'التقويم الهجري الشهري', () => _openDailyProvision(initialTab: 3)),
@@ -8430,7 +8685,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                           )
                         : PageView.builder(
                             controller: _pageController,
-                            physics: (_isWideDesktop(context) && _desktopZoom > 1.01) ? const NeverScrollableScrollPhysics() : null,
+                            physics: ((_isWideDesktop(context) && _desktopZoom > 1.01) || _isElderlyZoomed) ? const NeverScrollableScrollPhysics() : null,
                             scrollDirection: _scrollMode == 'vertical_page' ? Axis.vertical : Axis.horizontal,
                             itemCount: 604 + _kMushafAppendices.length + 1,
                             onPageChanged: _onPageChanged,
@@ -8796,6 +9051,54 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                   ),
                 ),
 
+              // أزرار التكبير السريع بضغطة واحدة (تظهر فقط عند تفعيل وضع كبار السن على الهاتف)
+              if (_pinchZoomEnabled && !_isWideDesktop(context) && _selectedAyah == null)
+                Positioned(
+                  left: 10,
+                  bottom: (_showBars && !_splitTafsirMode) ? 74 : 18,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xE80B3B2E),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: const Color(0xFFD4AF37), width: 1.1),
+                      boxShadow: const [BoxShadow(color: Color(0x44000000), blurRadius: 8, offset: Offset(0, 2))],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                          tooltip: 'تكبير',
+                          icon: const Icon(Icons.add, color: Color(0xFFE5C158), size: 20),
+                          onPressed: () => _setElderlyZoom(_elderlyZoomScale + 0.4),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => _setElderlyZoom(1.0),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                            child: Text(
+                              '${(_elderlyZoomScale * 100).round()}%',
+                              style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                          tooltip: 'تصغير',
+                          icon: const Icon(Icons.remove, color: Color(0xFFE5C158), size: 20),
+                          onPressed: () => _setElderlyZoom(_elderlyZoomScale - 0.4),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
               // شريط خيارات الآية المضغوط جداً بتموضع ذكي (في رأس الصفحة للآيات السفلية وفي الأسفل للآيات العلوية)
               if (_selectedAyah != null)
                 Builder(
@@ -8920,7 +9223,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                                       child: Text(
                                         _appendixIndex >= 0
                                             ? _kMushafAppendices[_appendixIndex].title
-                                            : 'سورة ${surah.name} • ${surah.type}',
+                                            : 'سورة ${surah.name}',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
@@ -8943,7 +9246,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                                 child: Text(
                                   _appendixIndex >= 0
                                       ? 'ملحق المصحف المخطوط • صفحة ${kExtraPageLetters[_kMushafAppendices[_appendixIndex].file] ?? ""}'
-                                      : 'الجزء $juz • صفحة $_currentPage${_sleepMinutesLeft > 0 ? " • ⏱ $_sleepMinutesLeftد" : ""}',
+                                      : '${surah.type} • الجزء $juz • ص $_currentPage${_sleepMinutesLeft > 0 ? " • ⏱ $_sleepMinutesLeftد" : ""}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(color: Color(0xFFE5C158), fontSize: 11.5),

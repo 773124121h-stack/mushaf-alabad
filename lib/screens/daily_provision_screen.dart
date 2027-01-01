@@ -83,6 +83,8 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
   // ودجت الشاشة الرئيسية وشاشة القفل
   bool _wShowAyah = true;
   bool _wShowDate = true;
+  bool _wShowClock = true;
+  bool _wShowRamadanCountdown = false;
   bool _wShowPrayers = true;
   int _wIntervalHours = 1;
   String _wTheme = 'auto'; // auto, transparent_dark, transparent_light, emerald
@@ -154,6 +156,8 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     final wP = await _storage.getWidgetShowPrayers();
     final wI = await _storage.getWidgetIntervalHours();
     final wT = await _storage.getWidgetTheme();
+    final wC = await _storage.getWidgetShowClock();
+    final wRam = await _storage.getWidgetShowRamadanCountdown();
     final adhanEn = await _storage.getAdhanEnabled();
     final kTrack = await _storage.getKhatmahTrackerEnabled();
     final pOff = await _storage.getPrayerOffsets();
@@ -179,6 +183,8 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
       _viewHijriMonth = todayH.month;
       _wShowAyah = wA;
       _wShowDate = wD;
+      _wShowClock = wC;
+      _wShowRamadanCountdown = wRam;
       _wShowPrayers = wP;
       _wIntervalHours = wI;
       _wTheme = wT;
@@ -221,6 +227,9 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
     await NativeBridgeService.instance.updateWidgetData(
       showAyah: _wShowAyah,
       showDate: _wShowDate,
+      showClock: _wShowClock,
+      showRamadanCountdown: _wShowRamadanCountdown,
+      hijriMonth: hijri.month,
       showPrayers: _wShowPrayers,
       intervalHours: _wIntervalHours,
       widgetTheme: _wTheme,
@@ -1317,8 +1326,18 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
             child: Column(
               children: [
                 Text(
+                  '${(now.hour % 12 == 0 ? 12 : now.hour % 12).toString().padLeft(2, "0")}:${now.minute.toString().padLeft(2, "0")}:${now.second.toString().padLeft(2, "0")} ${now.hour >= 12 ? "م" : "ص"}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1.2,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
                   todayHijri.formatted,
-                  style: const TextStyle(color: Color(0xFFE5C158), fontSize: 22, fontWeight: FontWeight.bold),
+                  style: const TextStyle(color: Color(0xFFE5C158), fontSize: 21, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -1550,6 +1569,14 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (_wShowClock) ...[
+                  Text(
+                    PrayerTimesService.formatTime12(now),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: prevPrimary, fontSize: 20, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 2),
+                ],
                 if (_wShowDate) ...[
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1638,6 +1665,17 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                 ),
                 SwitchListTile(
                   activeColor: const Color(0xFF0B3B2E),
+                  title: Text('إظهار الساعة الرقمية (مرتبطة بتوقيت الهاتف)', style: TextStyle(color: _txt, fontWeight: FontWeight.w600)),
+                  subtitle: Text('تتحدث تلقائياً بدون استهلاك بطارية — يمكنك إخفاؤها لشاشة القفل', style: TextStyle(color: _subTxt, fontSize: 11.5)),
+                  value: _wShowClock,
+                  onChanged: (v) {
+                    setState(() => _wShowClock = v);
+                    _storage.saveWidgetShowClock(v);
+                    _syncWidgetSilently();
+                  },
+                ),
+                SwitchListTile(
+                  activeColor: const Color(0xFF0B3B2E),
                   title: Text('إظهار التاريخ الهجري والميلادي', style: TextStyle(color: _txt, fontWeight: FontWeight.w600)),
                   value: _wShowDate,
                   onChanged: (v) {
@@ -1653,6 +1691,17 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
                   onChanged: (v) {
                     setState(() => _wShowPrayers = v);
                     _storage.saveWidgetShowPrayers(v);
+                    _syncWidgetSilently();
+                  },
+                ),
+                SwitchListTile(
+                  activeColor: const Color(0xFF0B3B2E),
+                  title: Text('إظهار عدّاد الإفطار والسحور (رمضان فقط)', style: TextStyle(color: _txt, fontWeight: FontWeight.w600)),
+                  subtitle: Text('خيار اختياري يظهر تلقائياً خلال شهر رمضان ويختفي تلقائياً بعد العيد', style: TextStyle(color: _subTxt, fontSize: 11.5)),
+                  value: _wShowRamadanCountdown,
+                  onChanged: (v) {
+                    setState(() => _wShowRamadanCountdown = v);
+                    _storage.saveWidgetShowRamadanCountdown(v);
                     _syncWidgetSilently();
                   },
                 ),
@@ -1788,79 +1837,89 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
               final s = filtered[idx];
               return Container(
                 margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.all(13),
                 decoration: BoxDecoration(
                   color: _card,
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: const Color(0x44D4AF37)),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: s.category == 'prophets' ? const Color(0xFF1B5E48) : const Color(0xFF4A3D17),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            s.category == 'prophets' ? 'نبي' : 'قرآن',
-                            style: const TextStyle(color: Color(0xFFE5C158), fontSize: 11, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            s.title,
-                            style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 15),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      s.summary,
-                      style: TextStyle(color: _txt, fontSize: 13.5, height: 1.75),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.all(9),
+                child: Theme(
+                  data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                  child: ExpansionTile(
+                    initiallyExpanded: idx == 0,
+                    tilePadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 4),
+                    childrenPadding: const EdgeInsets.fromLTRB(13, 0, 13, 13),
+                    iconColor: const Color(0xFFD4AF37),
+                    collapsedIconColor: const Color(0xFFD4AF37),
+                    leading: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
-                        color: _isDark ? const Color(0xFF103025) : const Color(0xFFF4EFE0),
-                        borderRadius: BorderRadius.circular(10),
+                        color: s.category == 'prophets' ? const Color(0xFF1B5E48) : const Color(0xFF4A3D17),
+                        borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        'العِبرة: ${s.lesson}',
-                        style: TextStyle(
-                          color: _isDark ? const Color(0xFFE5C158) : const Color(0xFF0B3B2E),
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          height: 1.55,
-                        ),
+                        s.category == 'prophets' ? 'نبي' : 'قرآن',
+                        style: const TextStyle(color: Color(0xFFE5C158), fontSize: 11, fontWeight: FontWeight.bold),
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'المصدر والمرجع: ${s.source}',
-                      style: TextStyle(color: _subTxt, fontSize: 11.5, height: 1.45),
+                    title: Text(
+                      s.title,
+                      style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 14.5),
                     ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFFD4AF37),
-                          side: const BorderSide(color: Color(0x88D4AF37)),
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        ),
-                        onPressed: () => Navigator.pop(context, s.startPage),
-                        icon: const Icon(Icons.menu_book_outlined, size: 17),
-                        label: Text('اقرأ الآيات في المصحف (ص ${s.startPage})', style: const TextStyle(fontSize: 12)),
+                    subtitle: Text(
+                      s.source,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: _subTxt, fontSize: 11),
+                    ),
+                    children: [
+                      const Divider(height: 12),
+                      SelectableText(
+                        s.summary,
+                        textAlign: TextAlign.justify,
+                        style: TextStyle(color: _txt, fontSize: 14, height: 1.85),
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: _isDark ? const Color(0xFF103025) : const Color(0xFFF4EFE0),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          'العِبرة: ${s.lesson}',
+                          style: TextStyle(
+                            color: _isDark ? const Color(0xFFE5C158) : const Color(0xFF0B3B2E),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            height: 1.55,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          'المصدر والمرجع: ${s.source}',
+                          style: TextStyle(color: _subTxt, fontSize: 11.5, height: 1.45),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFD4AF37),
+                            side: const BorderSide(color: Color(0x88D4AF37)),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          ),
+                          onPressed: () => Navigator.pop(context, s.startPage),
+                          icon: const Icon(Icons.menu_book_outlined, size: 17),
+                          label: Text('اقرأ الآيات في المصحف (ص ${s.startPage})', style: const TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               );
             },

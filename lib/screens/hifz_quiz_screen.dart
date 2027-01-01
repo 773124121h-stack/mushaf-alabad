@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import '../data/madinah_index.dart';
 import '../services/quran_data_service.dart';
+import '../services/storage_service.dart';
 
 /// شاشة «اختبار الحفظ والمراجعة» — تقرأ مباشرة من آيات المصحف المحفوظة دون إنترنت (0 بايت بيانات إضافية)
 class HifzQuizScreen extends StatefulWidget {
@@ -22,8 +23,10 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
   // نوع السؤال: 'next_ayah' | 'which_surah'
   String _mode = 'next_ayah';
 
+  final StorageService _storage = StorageService();
   int _correct = 0;
   int _wrong = 0;
+  int _bestScore = 0;
   bool _revealed = false;
   int? _pickedChoiceIdx;
 
@@ -35,7 +38,13 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
   @override
   void initState() {
     super.initState();
+    _loadBest();
     _loadQuestion();
+  }
+
+  Future<void> _loadBest() async {
+    final b = await _storage.getHifzBestScore();
+    if (mounted) setState(() => _bestScore = b);
   }
 
   List<AyahItem> _pool() {
@@ -137,6 +146,10 @@ class _HifzQuizScreenState extends State<HifzQuizScreen> {
       _revealed = true;
       if (idx == _answerIdx) {
         _correct++;
+        if (_correct > _bestScore) {
+          _bestScore = _correct;
+          _storage.saveHifzBestScore(_bestScore);
+        }
       } else {
         _wrong++;
       }

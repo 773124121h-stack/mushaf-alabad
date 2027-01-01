@@ -316,6 +316,9 @@ class MainActivity : FlutterActivity(), SensorEventListener {{
                     val editor = prefs.edit()
                     editor.putBoolean("show_ayah", call.argument<Boolean>("showAyah") ?: true)
                     editor.putBoolean("show_date", call.argument<Boolean>("showDate") ?: true)
+                    editor.putBoolean("show_clock", call.argument<Boolean>("showClock") ?: true)
+                    editor.putBoolean("show_ramadan_countdown", call.argument<Boolean>("showRamadanCountdown") ?: false)
+                    editor.putInt("hijri_month", call.argument<Int>("hijriMonth") ?: 0)
                     editor.putBoolean("show_prayers", call.argument<Boolean>("showPrayers") ?: true)
                     editor.putInt("interval_hours", call.argument<Int>("intervalHours") ?: 1)
                     editor.putString("widget_theme", call.argument<String>("widgetTheme") ?: "auto")
@@ -860,6 +863,9 @@ class MushafWidgetProvider : AppWidgetProvider() {{
             val prefs = context.getSharedPreferences("mushaf_widget_prefs", Context.MODE_PRIVATE)
             val showAyah = prefs.getBoolean("show_ayah", true)
             val showDate = prefs.getBoolean("show_date", true)
+            val showClock = prefs.getBoolean("show_clock", true)
+            val showRamadanCountdown = prefs.getBoolean("show_ramadan_countdown", false)
+            val hijriMonth = prefs.getInt("hijri_month", 0)
             val showPrayers = prefs.getBoolean("show_prayers", true)
             val intervalHours = prefs.getInt("interval_hours", 1).coerceAtLeast(1)
             val theme = prefs.getString("widget_theme", "auto") ?: "auto"
@@ -912,6 +918,8 @@ class MushafWidgetProvider : AppWidgetProvider() {{
             val secondaryColor = if (useEmerald) Color.parseColor("#CCFFFFFF") else if (useDarkText) Color.parseColor("#B8111714") else Color.parseColor("#D8FFFFFF")
             val accentColor = if (useEmerald) Color.parseColor("#E5C158") else if (useDarkText) Color.parseColor("#0B3B2E") else Color.parseColor("#E5C158")
 
+            views.setTextColor(R.id.widget_clock, primaryColor)
+            views.setViewVisibility(R.id.widget_clock, if (showClock) View.VISIBLE else View.GONE)
             views.setTextColor(R.id.widget_hijri, accentColor)
             views.setTextColor(R.id.widget_greg, secondaryColor)
             views.setTextColor(R.id.widget_btn_refresh, accentColor)
@@ -957,6 +965,71 @@ class MushafWidgetProvider : AppWidgetProvider() {{
             views.setViewVisibility(R.id.widget_prayer_bar, if (hasPrayer) View.VISIBLE else View.GONE)
             if (hasPrayer) {{
                 views.setTextViewText(R.id.widget_prayer_text, "الصلاة القادمة: $dynName ($dynTime)")
+            }}
+
+            // عدّاد الإفطار والسحور الاختياري (يظهر تلقائياً في شهر رمضان فقط ويختفي في 1 شوال)
+            val isRamadan = (hijriMonth == 9) || hijri.contains("رمضان")
+            var ramadanShown = false
+            if (showRamadanCountdown && isRamadan) {{
+                try {{
+                    val schedRaw = prefs.getString("prayer_schedule_json", "") ?: ""
+                    if (schedRaw.isNotEmpty()) {{
+                        val arr = JSONArray(schedRaw)
+                        var fajrMin = -1
+                        var maghribMin = -1
+                        for (i in 0 until arr.length()) {{
+                            val o = arr.getJSONObject(i)
+                            val n = o.optString("name", "")
+                            val pMin = o.optInt("hour", 0) * 60 + o.optInt("minute", 0)
+                            if (n.contains("الفجر")) fajrMin = pMin
+                            if (n.contains("المغرب")) maghribMin = pMin
+                        }}
+                        if (fajrMin >= 0 && maghribMin > fajrMin) {{
+                            val nowCal = java.util.Calendar.getInstance()
+                            val nowSec = nowCal.get(java.util.Calendar.HOUR_OF_DAY) * 3600 +
+                                nowCal.get(java.util.Calendar.MINUTE) * 60 +
+                                nowCal.get(java.util.Calendar.SECOND)
+                            val fajrSec = fajrMin * 60
+                            val imsakSec = (fajrMin - 10).coerceAtLeast(0) * 60
+                            val maghribSec = maghribMin * 60
+                            val label: String
+                            val diffSec: Long
+                            if (nowSec in fajrSec until maghribSec) {{
+                                label = "🌙 متبقي على الإفطار:"
+                                diffSec = (maghribSec - nowSec).toLong()
+                            }} else if (nowSec in imsakSec until fajrSec) {{
+                                label = "🌙 متبقي على الفجر:"
+                                diffSec = (fajrSec - nowSec).toLong()
+                            }} else {{
+                                label = "🌙 متبقي على الإمساك:"
+                                diffSec = if (nowSec < imsakSec) {{
+                                    (imsakSec - nowSec).toLong()
+                                }} else {{
+                                    ((24 * 3600 - nowSec) + imsakSec).toLong()
+                                }}
+                            }}
+                            views.setViewVisibility(R.id.widget_ramadan_bar, View.VISIBLE)
+                            views.setTextColor(R.id.widget_ramadan_label, accentColor)
+                            views.setTextColor(R.id.widget_ramadan_chrono, primaryColor)
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {{
+                                views.setTextViewText(R.id.widget_ramadan_label, label)
+                                views.setViewVisibility(R.id.widget_ramadan_chrono, View.VISIBLE)
+                                views.setChronometerCountDown(R.id.widget_ramadan_chrono, true)
+                                val baseElapsed = android.os.SystemClock.elapsedRealtime() + diffSec * 1000L
+                                views.setChronometer(R.id.widget_ramadan_chrono, baseElapsed, null, true)
+                            }} else {{
+                                val hh = diffSec / 3600
+                                val mm = (diffSec % 3600) / 60
+                                views.setTextViewText(R.id.widget_ramadan_label, "$label ${{hh}}س ${{mm}}د")
+                                views.setViewVisibility(R.id.widget_ramadan_chrono, View.GONE)
+                            }}
+                            ramadanShown = true
+                        }}
+                    }}
+                }} catch (_: Exception) {{}}
+            }}
+            if (!ramadanShown) {{
+                views.setViewVisibility(R.id.widget_ramadan_bar, View.GONE)
             }}
 
             val openIntent = Intent(context, MainActivity::class.java).apply {{
@@ -1033,6 +1106,22 @@ widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
     android:paddingTop="6dp"
     android:paddingRight="10dp"
     android:paddingBottom="6dp">
+
+    <TextClock
+        android:id="@+id/widget_clock"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:format12Hour="hh:mm a"
+        android:format24Hour="HH:mm"
+        android:shadowColor="#66000000"
+        android:shadowDx="0"
+        android:shadowDy="1"
+        android:shadowRadius="2"
+        android:textColor="#FFFFFF"
+        android:textSize="20sp"
+        android:textStyle="bold"
+        android:paddingBottom="2dp" />
 
     <LinearLayout
         android:id="@+id/widget_date_row"
@@ -1132,6 +1221,36 @@ widget_layout_xml = """<?xml version="1.0" encoding="utf-8"?>
             android:text=""
             android:textColor="#E5C158"
             android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_ramadan_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingTop="2dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/widget_ramadan_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:maxLines="1"
+            android:text=""
+            android:textColor="#E5C158"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <Chronometer
+            android:id="@+id/widget_ramadan_chrono"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="4dp"
+            android:paddingEnd="2dp"
+            android:textColor="#FFFFFF"
+            android:textSize="11.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

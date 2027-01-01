@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/mushaf_screen.dart';
+import 'services/app_locale_service.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AppLocaleService.instance.load();
   runApp(const MushafAlAbadApp());
 }
 
@@ -29,12 +31,14 @@ class MushafAlAbadApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'مصحف العابد',
+    return ValueListenableBuilder<String>(
+      valueListenable: AppLocaleService.instance.langNotifier,
+      builder: (_, langCode, __) => MaterialApp(
+      title: langCode == 'en' ? 'Mushaf Al-Abad' : 'مصحف العابد',
       debugShowCheckedModeBanner: false,
       scrollBehavior: const _MushafScrollBehavior(),
-      locale: const Locale('ar'),
-      supportedLocales: const [Locale('ar')],
+      locale: Locale(langCode),
+      supportedLocales: const [Locale('ar'), Locale('en')],
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
@@ -48,6 +52,7 @@ class MushafAlAbadApp extends StatelessWidget {
         useMaterial3: true,
       ),
       home: const _MushafLaunchHost(),
+    ),
     );
   }
 }

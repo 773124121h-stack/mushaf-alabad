@@ -155,6 +155,9 @@ class NativeBridgeService {
   Future<bool> updateWidgetData({
     required bool showAyah,
     required bool showDate,
+    bool showClock = true,
+    bool showRamadanCountdown = false,
+    int hijriMonth = 0,
     required bool showPrayers,
     required int intervalHours,
     required String widgetTheme, // auto, transparent_dark, transparent_light, emerald
@@ -174,6 +177,9 @@ class NativeBridgeService {
       final ok = await _nativeChannel.invokeMethod<bool>('updateWidgetData', {
         'showAyah': showAyah,
         'showDate': showDate,
+        'showClock': showClock,
+        'showRamadanCountdown': showRamadanCountdown,
+        'hijriMonth': hijriMonth,
         'showPrayers': showPrayers,
         'intervalHours': intervalHours,
         'widgetTheme': widgetTheme,

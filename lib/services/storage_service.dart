@@ -870,4 +870,73 @@ class StorageService {
     final p = await SharedPreferences.getInstance();
     await p.setString(_kCustomAlarms, jsonEncode(alarms));
   }
+
+  static const _kWidgetShowClock = 'widget_show_clock_v1';
+  Future<bool> getWidgetShowClock() async =>
+      (await SharedPreferences.getInstance()).getBool(_kWidgetShowClock) ?? true;
+  Future<void> saveWidgetShowClock(bool v) async =>
+      (await SharedPreferences.getInstance()).setBool(_kWidgetShowClock, v);
+
+  static const _kOnboardingSeen = 'onboarding_seen_v1';
+  Future<bool> getOnboardingSeen() async =>
+      (await SharedPreferences.getInstance()).getBool(_kOnboardingSeen) ?? false;
+  Future<void> saveOnboardingSeen(bool v) async =>
+      (await SharedPreferences.getInstance()).setBool(_kOnboardingSeen, v);
+
+  static const _kHifzBestScore = 'hifz_best_score_v1';
+  Future<int> getHifzBestScore() async =>
+      (await SharedPreferences.getInstance()).getInt(_kHifzBestScore) ?? 0;
+  Future<void> saveHifzBestScore(int v) async =>
+      (await SharedPreferences.getInstance()).setInt(_kHifzBestScore, v);
+
+  static const _kWidgetShowRamadanCountdown = 'widget_show_ramadan_countdown_v1';
+  Future<bool> getWidgetShowRamadanCountdown() async =>
+      (await SharedPreferences.getInstance()).getBool(_kWidgetShowRamadanCountdown) ?? false;
+  Future<void> saveWidgetShowRamadanCountdown(bool v) async =>
+      (await SharedPreferences.getInstance()).setBool(_kWidgetShowRamadanCountdown, v);
+
+  static const _kRamadanKhatmaTarget = 'ramadan_khatma_target_v1';
+  Future<int> getRamadanKhatmaTarget() async =>
+      (await SharedPreferences.getInstance()).getInt(_kRamadanKhatmaTarget) ?? 1;
+  Future<void> saveRamadanKhatmaTarget(int v) async =>
+      (await SharedPreferences.getInstance()).setInt(_kRamadanKhatmaTarget, v.clamp(0, 3));
+
+  static const _kRamadanCustomPages = 'ramadan_custom_pages_v1';
+  Future<int> getRamadanCustomPages() async =>
+      (await SharedPreferences.getInstance()).getInt(_kRamadanCustomPages) ?? 20;
+  Future<void> saveRamadanCustomPages(int v) async =>
+      (await SharedPreferences.getInstance()).setInt(_kRamadanCustomPages, v.clamp(2, 120));
+
+  static const _kRamadanKhatmaPage = 'ramadan_khatma_page_v1';
+  Future<int> getRamadanKhatmaPage() async =>
+      (await SharedPreferences.getInstance()).getInt(_kRamadanKhatmaPage) ?? 1;
+  Future<void> saveRamadanKhatmaPage(int v) async =>
+      (await SharedPreferences.getInstance()).setInt(_kRamadanKhatmaPage, v.clamp(1, 604));
+
+  static const _kRamadanLastTenChecklist = 'ramadan_last_ten_checklist_v1';
+  Future<Map<String, bool>> getRamadanLastTenChecklist() async {
+    final raw = (await SharedPreferences.getInstance()).getString(_kRamadanLastTenChecklist) ?? '{}';
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      return map.map((k, v) => MapEntry(k, v == true));
+    } catch (_) {
+      return {};
+    }
+  }
+  Future<void> saveRamadanLastTenChecklist(Map<String, bool> m) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kRamadanLastTenChecklist, jsonEncode(m));
+  }
+
+  static const _kRamadanZakatFamily = 'ramadan_zakat_family_v1';
+  Future<int> getRamadanZakatFamily() async =>
+      (await SharedPreferences.getInstance()).getInt(_kRamadanZakatFamily) ?? 1;
+  Future<void> saveRamadanZakatFamily(int v) async =>
+      (await SharedPreferences.getInstance()).setInt(_kRamadanZakatFamily, v.clamp(1, 99));
+
+  static const _kRamadanZakatSaaPrice = 'ramadan_zakat_saa_price_v1';
+  Future<double> getRamadanZakatSaaPrice() async =>
+      (await SharedPreferences.getInstance()).getDouble(_kRamadanZakatSaaPrice) ?? 1000.0;
+  Future<void> saveRamadanZakatSaaPrice(double v) async =>
+      (await SharedPreferences.getInstance()).setDouble(_kRamadanZakatSaaPrice, v < 0 ? 0.0 : v);
 }

@@ -5,9 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../services/app_locale_service.dart';
 
-const int kCurrentAppBuildNumber = 74;
-const String kCurrentAppVersionLabel = 'V1.0.0 (بناء 74)';
+const int kCurrentAppBuildNumber = 75;
+const String kCurrentAppVersionLabel = 'V1.1.0 (بناء 75)';
 const String kItqanWebsiteUrl = 'https://itqan-tech.netlify.app';
 const String kVersionCheckUrl = 'https://itqan-tech.netlify.app/mushaf/version.json';
 
@@ -188,6 +189,66 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
             children: [
+              // بطاقة اختيار لغة التطبيق (العربية / الإنجليزية)
+              ValueListenableBuilder<String>(
+                valueListenable: AppLocaleService.instance.langNotifier,
+                builder: (_, langCode, __) {
+                  final isEn = langCode == 'en';
+                  return Card(
+                    color: _card,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: const BorderSide(color: Color(0x55D4AF37)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.language, color: Color(0xFFD4AF37), size: 22),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  isEn ? 'App Language / لغة التطبيق' : 'لغة التطبيق / App Language',
+                                  style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 14.5),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            isEn
+                                ? 'Handwritten Mushaf pages stay in original Arabic script; app menus & direction adapt automatically.'
+                                : 'تبقى صفحات المصحف بخط اليد العربي الأصلي، وتتغير القوائم واتجاه الواجهة تلقائياً.',
+                            style: TextStyle(color: _subTxt, fontSize: 11.5),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              ChoiceChip(
+                                label: const Text('العربية (الافتراضية)'),
+                                selected: !isEn,
+                                selectedColor: const Color(0xFFD4AF37),
+                                onSelected: (_) => AppLocaleService.instance.setLanguage('ar'),
+                              ),
+                              ChoiceChip(
+                                label: const Text('English'),
+                                selected: isEn,
+                                selectedColor: const Color(0xFFD4AF37),
+                                onSelected: (_) => AppLocaleService.instance.setLanguage('en'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
               // 1. Storage Manager (mobile only)
               if (!kIsWeb) ...[
                 Card(
