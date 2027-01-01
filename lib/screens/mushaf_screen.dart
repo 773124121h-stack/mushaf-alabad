@@ -30,6 +30,7 @@ import '../services/tajweed_service.dart';
 import '../services/native_bridge_service.dart';
 import '../services/backup_service.dart';
 import '../services/prayer_times_service.dart';
+import '../services/app_locale_service.dart';
 import '../services/hijri_calendar_service.dart';
 import '../data/adhkar_data.dart';
 import 'daily_provision_screen.dart';
@@ -450,6 +451,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     });
     _scheduleBarsAutoHide();
     _checkAppUpdateSilently();
+    AppLocaleService.instance.langNotifier.addListener(_onAppLocaleChanged);
     _syncWidgetOnLaunch();
     _maybeShowOnboarding();
   }
@@ -469,6 +471,12 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
       setState(() => _elderlyZoomScale = s);
     }
   }
+
+  void _onAppLocaleChanged() {
+    if (mounted) setState(() {});
+  }
+
+  String _t(String ar, String en) => AppLocaleService.instance.t(ar, en);
 
   void _openRamadanScreen() {
     Navigator.push(
@@ -853,6 +861,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
     _scrollAudioDebounce?.cancel();
     _barsAutoHideTimer?.cancel();
     _readerFocusNode.dispose();
+    AppLocaleService.instance.langNotifier.removeListener(_onAppLocaleChanged);
     _elderlyZoomCtrl.dispose();
     _previousPageTimer?.cancel();
     _autoScrollTimer?.cancel();
@@ -5343,7 +5352,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
             ),
             _DrawerTile(
               icon: Icons.mosque_outlined,
-              title: 'الزاد اليومي (الأذكار، الصلاة، القبلة، المسبحة)',
+              title: _t('الزاد اليومي (الأذكار، الصلاة، القبلة، المسبحة)', 'Daily Provision (Adhkar, Prayer, Qibla, Tasbih)'),
               onTap: () {
                 Navigator.pop(context);
                 _openDailyProvision(initialTab: 0);
@@ -5351,7 +5360,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
             ),
             _DrawerTile(
               icon: Icons.nights_stay_outlined,
-              title: 'زاد رمضان (الختمة، الإمساكية، الأدعية، المنبّهات)',
+              title: _t('زاد رمضان (الختمة، الإمساكية، الأدعية، المنبّهات)', 'Ramadan Provision (Khatma, Imsakiyah, Duas, Alarms)'),
               onTap: () {
                 Navigator.pop(context);
                 _openRamadanScreen();
@@ -5359,7 +5368,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
             ),
             _DrawerTile(
               icon: Icons.share,
-              title: 'مشاركة الصفحة القرآنية كصورة',
+              title: _t('مشاركة الصفحة القرآنية كصورة', 'Share Quran Page as Image'),
               onTap: () {
                 Navigator.pop(context);
                 _shareCurrentPage();
@@ -5449,7 +5458,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 leading: const Icon(Icons.tune, color: Color(0xFFE5C158), size: 20),
                 iconColor: const Color(0xFFE5C158),
                 collapsedIconColor: const Color(0xFFE5C158),
-                title: const Text('خيارات العرض والتحسينات', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+                title: Text(_t('خيارات العرض والتحسينات', 'Display & Reading Options'), style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
                 children: [
                   const Align(
                     alignment: Alignment.centerRight,
@@ -5768,7 +5777,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 leading: const Icon(Icons.menu_book_outlined, color: Color(0xFFE5C158), size: 20),
                 iconColor: const Color(0xFFE5C158),
                 collapsedIconColor: const Color(0xFFE5C158),
-                title: const Text('التفسير والبحث والتدبر', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+                title: Text(_t('التفسير والبحث والتدبر', 'Tafsir, Search & Reflection'), style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
                 children: [
                   _DrawerTile(
                     icon: Icons.splitscreen,
@@ -5825,7 +5834,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                 leading: const Icon(Icons.auto_awesome_outlined, color: Color(0xFFE5C158), size: 20),
                 iconColor: const Color(0xFFE5C158),
                 collapsedIconColor: const Color(0xFFE5C158),
-                title: const Text('التلاوة والحفظ والختمة', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
+                title: Text(_t('التلاوة والحفظ والختمة', 'Recitation, Hifz & Khatma'), style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
                 children: [
                   _DrawerTile(icon: Icons.record_voice_over, title: 'اختيار القارئ والتكرار ومؤقت النوم', onTap: () {
                     Navigator.pop(context);
@@ -5833,7 +5842,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                   }),
                   _DrawerTile(
                     icon: Icons.quiz_outlined,
-                    title: 'اختبار الحفظ والمراجعة (عشوائي)',
+                    title: _t('اختبار الحفظ والمراجعة (عشوائي)', 'Hifz & Memorization Quiz'),
                     onTap: () async {
                       Navigator.pop(context);
                       final jumpPage = await Navigator.push<int>(
@@ -9246,7 +9255,7 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                                 child: Text(
                                   _appendixIndex >= 0
                                       ? 'ملحق المصحف المخطوط • صفحة ${kExtraPageLetters[_kMushafAppendices[_appendixIndex].file] ?? ""}'
-                                      : '${surah.type} • الجزء $juz • ص $_currentPage${_sleepMinutesLeft > 0 ? " • ⏱ $_sleepMinutesLeftد" : ""}',
+                                      : AppLocaleService.instance.isEnglish ? '${surah.type == "مكية" ? "Meccan" : "Medinan"} • Juz $juz • p. $_currentPage${_sleepMinutesLeft > 0 ? " • ⏱ ${_sleepMinutesLeft}m" : ""}' : '${surah.type} • الجزء $juz • ص $_currentPage${_sleepMinutesLeft > 0 ? " • ⏱ $_sleepMinutesLeftد" : ""}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(color: Color(0xFFE5C158), fontSize: 11.5),
@@ -9370,28 +9379,28 @@ class _MushafScreenState extends State<MushafScreen> with WidgetsBindingObserver
                       children: [
                         _BarBtn(
                           icon: _isPlaying ? Icons.stop_circle : Icons.play_circle,
-                          label: _isPlaying ? 'إيقاف' : 'تلاوة',
+                          label: _isPlaying ? _t('إيقاف', 'Stop') : _t('تلاوة', 'Recite'),
                           onTap: _togglePlayPage,
                         ),
                         _BarBtn(
                           icon: Icons.record_voice_over,
-                          label: 'القراء',
+                          label: _t('القراء', 'Reciters'),
                           onTap: _openReciterSheet,
                         ),
                         _BarBtn(
                           icon: Icons.menu_book,
-                          label: 'التفسير والمعاني\nوالإعراب',
+                          label: _t('التفسير والمعاني\nوالإعراب', 'Tafsir &\nMeanings'),
                           onTap: () => _openTafsirSheet(focusAyah: _selectedAyah ?? _playingAyahItem, initialTab: 0),
                         ),
                         _BarBtn(
                           icon: Icons.compare_arrows,
-                          label: 'المتشابهات',
+                          label: _t('المتشابهات', 'Similarities'),
                           active: _mutashabihatMode,
                           onTap: _openMutashabihatOptionsSheet,
                         ),
                         _BarBtn(
                           icon: Icons.format_list_bulleted,
-                          label: 'الفهرس',
+                          label: _t('الفهرس', 'Index'),
                           onTap: _openQuickIndexSheet,
                         ),
                       ],

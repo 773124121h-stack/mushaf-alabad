@@ -939,4 +939,48 @@ class StorageService {
       (await SharedPreferences.getInstance()).getDouble(_kRamadanZakatSaaPrice) ?? 1000.0;
   Future<void> saveRamadanZakatSaaPrice(double v) async =>
       (await SharedPreferences.getInstance()).setDouble(_kRamadanZakatSaaPrice, v < 0 ? 0.0 : v);
+
+  static const _kRamadanCustomKhatmas = 'ramadan_custom_khatmas_v1';
+  Future<double> getRamadanCustomKhatmas() async =>
+      (await SharedPreferences.getInstance()).getDouble(_kRamadanCustomKhatmas) ?? 4.0;
+  Future<void> saveRamadanCustomKhatmas(double v) async =>
+      (await SharedPreferences.getInstance()).setDouble(_kRamadanCustomKhatmas, v.clamp(0.5, 30.0));
+
+  static const _kRamadanTodayReadDate = 'ramadan_today_read_date_v1';
+  static const _kRamadanTodayReadPages = 'ramadan_today_read_pages_v1';
+  Future<int> getRamadanTodayReadPages(String todayKey) async {
+    final p = await SharedPreferences.getInstance();
+    final savedDate = p.getString(_kRamadanTodayReadDate) ?? '';
+    if (savedDate != todayKey) return 0;
+    return p.getInt(_kRamadanTodayReadPages) ?? 0;
+  }
+  Future<void> saveRamadanTodayReadPages(String todayKey, int pages) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kRamadanTodayReadDate, todayKey);
+    await p.setInt(_kRamadanTodayReadPages, pages < 0 ? 0 : pages);
+  }
+
+  static const _kRamadanQadaMissed = 'ramadan_qada_missed_v1';
+  Future<int> getRamadanQadaMissed() async =>
+      (await SharedPreferences.getInstance()).getInt(_kRamadanQadaMissed) ?? 0;
+  Future<void> saveRamadanQadaMissed(int v) async =>
+      (await SharedPreferences.getInstance()).setInt(_kRamadanQadaMissed, v.clamp(0, 30));
+
+  static const _kRamadanQadaDone = 'ramadan_qada_done_v1';
+  Future<int> getRamadanQadaDone() async =>
+      (await SharedPreferences.getInstance()).getInt(_kRamadanQadaDone) ?? 0;
+  Future<void> saveRamadanQadaDone(int v) async =>
+      (await SharedPreferences.getInstance()).setInt(_kRamadanQadaDone, v.clamp(0, 30));
+
+  static const _kRamadanShawwalDone = 'ramadan_shawwal_done_v1';
+  Future<int> getRamadanShawwalDone() async =>
+      (await SharedPreferences.getInstance()).getInt(_kRamadanShawwalDone) ?? 0;
+  Future<void> saveRamadanShawwalDone(int v) async =>
+      (await SharedPreferences.getInstance()).setInt(_kRamadanShawwalDone, v.clamp(0, 6));
+
+  static const _kRamadanGreetingName = 'ramadan_greeting_name_v1';
+  Future<String> getRamadanGreetingName() async =>
+      (await SharedPreferences.getInstance()).getString(_kRamadanGreetingName) ?? '';
+  Future<void> saveRamadanGreetingName(String v) async =>
+      (await SharedPreferences.getInstance()).setString(_kRamadanGreetingName, v);
 }

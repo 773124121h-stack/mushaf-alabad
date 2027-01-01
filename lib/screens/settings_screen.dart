@@ -7,8 +7,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../services/app_locale_service.dart';
 
-const int kCurrentAppBuildNumber = 75;
-const String kCurrentAppVersionLabel = 'V1.1.0 (بناء 75)';
+const int kCurrentAppBuildNumber = 76;
+const String kCurrentAppVersionLabel = 'V1.1.0 (بناء 76)';
 const String kItqanWebsiteUrl = 'https://itqan-tech.netlify.app';
 const String kVersionCheckUrl = 'https://itqan-tech.netlify.app/mushaf/version.json';
 
@@ -174,27 +174,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final totalBytes = _pagesBytes + _recitationBytes + _adhanBytes + _extrasBytes;
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: _bg,
-        appBar: AppBar(
-          backgroundColor: const Color(0xFF0B3B2E),
-          foregroundColor: const Color(0xFFE5C158),
-          title: const Text('الإعدادات', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
-        ),
-        body: SafeArea(
-          top: false,
-          bottom: true,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-            children: [
-              // بطاقة اختيار لغة التطبيق (العربية / الإنجليزية)
-              ValueListenableBuilder<String>(
-                valueListenable: AppLocaleService.instance.langNotifier,
-                builder: (_, langCode, __) {
-                  final isEn = langCode == 'en';
-                  return Card(
+    return ValueListenableBuilder<String>(
+      valueListenable: AppLocaleService.instance.langNotifier,
+      builder: (_, langCode, __) {
+        final isEn = langCode == 'en';
+        String tr(String ar, String en) => isEn ? en : ar;
+        return Directionality(
+          textDirection: isEn ? TextDirection.ltr : TextDirection.rtl,
+          child: Scaffold(
+            backgroundColor: _bg,
+            appBar: AppBar(
+              backgroundColor: const Color(0xFF0B3B2E),
+              foregroundColor: Colors.white,
+              title: Text(tr('الإعدادات وحول التطبيق', 'Settings & About')),
+            ),
+            body: SafeArea(
+              top: false,
+              bottom: true,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+                children: [
+                  // بطاقة اختيار لغة التطبيق (العربية / الإنجليزية)
+                  Card(
                     color: _card,
                     margin: const EdgeInsets.only(bottom: 12),
                     shape: RoundedRectangleBorder(
@@ -220,9 +221,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            isEn
-                                ? 'Handwritten Mushaf pages stay in original Arabic script; app menus & direction adapt automatically.'
-                                : 'تبقى صفحات المصحف بخط اليد العربي الأصلي، وتتغير القوائم واتجاه الواجهة تلقائياً.',
+                            tr(
+                              'تبقى صفحات المصحف بخط اليد العربي الأصلي، وتتغير القوائم واتجاه الواجهة تلقائياً.',
+                              'Handwritten Mushaf pages stay in original Arabic script; app menus & layout switch immediately.',
+                            ),
                             style: TextStyle(color: _subTxt, fontSize: 11.5),
                           ),
                           const SizedBox(height: 10),
@@ -246,168 +248,168 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ],
                       ),
                     ),
-                  );
-                },
-              ),
-              // 1. Storage Manager (mobile only)
-              if (!kIsWeb) ...[
-                Card(
-                  color: _card,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: const BorderSide(color: Color(0x44D4AF37)),
                   ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+                  // 1. Storage Manager (mobile only)
+                  if (!kIsWeb) ...[
+                    Card(
+                      color: _card,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: const BorderSide(color: Color(0x44D4AF37)),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Icon(Icons.storage_outlined, color: Color(0xFFD4AF37), size: 20),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text('إدارة مساحة التخزين', style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 14.5)),
+                            Row(
+                              children: [
+                                const Icon(Icons.storage_outlined, color: Color(0xFFD4AF37), size: 20),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(tr('إدارة مساحة التخزين', 'Storage Manager'), style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 14.5)),
+                                ),
+                                Text(
+                                  _scanningStorage ? tr('جاري الحساب…', 'Calculating…') : tr('الإجمالي: ${_fmtBytes(totalBytes)}', 'Total: ${_fmtBytes(totalBytes)}'),
+                                  style: TextStyle(color: _subTxt, fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
+                              ],
                             ),
-                            Text(
-                              _scanningStorage ? 'جاري الحساب…' : 'الإجمالي: ${_fmtBytes(totalBytes)}',
-                              style: TextStyle(color: _subTxt, fontSize: 12, fontWeight: FontWeight.bold),
-                            ),
+                            const Divider(height: 16),
+                            _storageRow(tr('صفحات المصحف المحفوظة', 'Cached Mushaf Pages'), _pagesBytes, () => _clearCategory('pages'), tr('مسح', 'Clear')),
+                            _storageRow(tr('التلاوات الصوتية المحفوظة', 'Downloaded Recitations'), _recitationBytes, () => _clearCategory('audio'), tr('مسح', 'Clear')),
+                            _storageRow(tr('أصوات المؤذنين وأسماء الله الحسنى', 'Adhan & Asma Al-Husna Audio'), _adhanBytes, () => _clearCategory('adhan'), tr('مسح', 'Clear')),
                           ],
                         ),
-                        const Divider(height: 16),
-                        _storageRow('صفحات المصحف المحفوظة', _pagesBytes, () => _clearCategory('pages')),
-                        _storageRow('التلاوات الصوتية المحفوظة', _recitationBytes, () => _clearCategory('audio')),
-                        _storageRow('أصوات المؤذنين وأسماء الله الحسنى', _adhanBytes, () => _clearCategory('adhan')),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+
+                  // 2. Updates Check
+                  Card(
+                    color: _card,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: const BorderSide(color: Color(0x33D4AF37)),
+                    ),
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: const Icon(Icons.system_update_outlined, color: Color(0xFFD4AF37)),
+                          title: Text(tr('التحقق من وجود تحديث جديد', 'Check for Updates'), style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 14)),
+                          subtitle: Text(tr('الإصدار المثبّت: $kCurrentAppVersionLabel', 'Installed Version: $kCurrentAppVersionLabel'), style: TextStyle(color: _subTxt, fontSize: 11.5)),
+                          trailing: _checkingUpdate
+                              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0B3B2E)))
+                              : const Icon(Icons.refresh, color: Color(0xFFD4AF37)),
+                          onTap: _checkingUpdate ? null : _checkForUpdates,
+                        ),
+                        if (_updateStatusText.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                            child: Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: _isDark ? const Color(0xFF14382B) : const Color(0xFFEAF4EE),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: SelectableText(_updateStatusText, style: TextStyle(color: _txt, fontSize: 12, height: 1.5)),
+                            ),
+                          ),
                       ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 10),
-              ],
+                  const SizedBox(height: 10),
 
-              // 2. Updates Check
-              Card(
-                color: _card,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  side: const BorderSide(color: Color(0x33D4AF37)),
-                ),
-                child: Column(
-                  children: [
-                    ListTile(
-                      leading: const Icon(Icons.system_update_outlined, color: Color(0xFFD4AF37)),
-                      title: Text('التحقق من وجود تحديث جديد', style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 14)),
-                      subtitle: Text('الإصدار المثبّت: $kCurrentAppVersionLabel', style: TextStyle(color: _subTxt, fontSize: 11.5)),
-                      trailing: _checkingUpdate
-                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0B3B2E)))
-                          : const Icon(Icons.refresh, color: Color(0xFFD4AF37)),
-                      onTap: _checkingUpdate ? null : _checkForUpdates,
+                  // 3. Backup, Reset & Help
+                  Card(
+                    color: _card,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: const BorderSide(color: Color(0x33D4AF37)),
                     ),
-                    if (_updateStatusText.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: _isDark ? const Color(0xFF14382B) : const Color(0xFFEAF4EE),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: SelectableText(_updateStatusText, style: TextStyle(color: _txt, fontSize: 12, height: 1.5)),
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: const Icon(Icons.backup_outlined, color: Color(0xFFD4AF37)),
+                          title: Text(tr('النسخ الاحتياطي والاستعادة', 'Backup & Restore'), style: TextStyle(color: _txt, fontSize: 14)),
+                          subtitle: Text(tr('حفظ واسترجاع العلامات المرجعية والختمة والملاحظات', 'Save and restore bookmarks, khatma, and notes'), style: TextStyle(color: _subTxt, fontSize: 11.5)),
+                          onTap: () {
+                            Navigator.pop(context);
+                            widget.onOpenBackupRestore();
+                          },
                         ),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.restart_alt, color: Color(0xFFD4AF37)),
+                          title: Text(tr('إعادة الإعدادات للوضع الافتراضي', 'Reset Display Settings'), style: TextStyle(color: _txt, fontSize: 14)),
+                          subtitle: Text(tr('دون مسح العلامات المرجعية أو الملاحظات', 'Without deleting bookmarks or notes'), style: TextStyle(color: _subTxt, fontSize: 11.5)),
+                          onTap: () async {
+                            await widget.onResetDisplayDefaults();
+                            if (mounted) Navigator.pop(context);
+                          },
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.tips_and_updates_outlined, color: Color(0xFFD4AF37)),
+                          title: Text(tr('إعادة تفعيل شروحات الأزرار الذكية', 'Re-enable Smart Tooltips'), style: TextStyle(color: _txt, fontSize: 14)),
+                          onTap: () async {
+                            await widget.onResetHints();
+                            if (mounted) Navigator.pop(context);
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
 
-              // 3. Backup, Reset & Help
-              Card(
-                color: _card,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  side: const BorderSide(color: Color(0x33D4AF37)),
-                ),
-                child: Column(
-                  children: [
-                    ListTile(
-                      leading: const Icon(Icons.backup_outlined, color: Color(0xFFD4AF37)),
-                      title: Text('النسخ الاحتياطي والاستعادة', style: TextStyle(color: _txt, fontSize: 14)),
-                      subtitle: Text('حفظ واسترجاع العلامات المرجعية والختمة والملاحظات', style: TextStyle(color: _subTxt, fontSize: 11.5)),
-                      onTap: () {
-                        Navigator.pop(context);
-                        widget.onOpenBackupRestore();
-                      },
+                  // 4. Share, Guide & About Itqan Tech
+                  Card(
+                    color: _card,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: const BorderSide(color: Color(0x33D4AF37)),
                     ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.restart_alt, color: Color(0xFFD4AF37)),
-                      title: Text('إعادة الإعدادات للوضع الافتراضي', style: TextStyle(color: _txt, fontSize: 14)),
-                      subtitle: Text('دون مسح العلامات المرجعية أو الملاحظات', style: TextStyle(color: _subTxt, fontSize: 11.5)),
-                      onTap: () async {
-                        await widget.onResetDisplayDefaults();
-                        if (mounted) Navigator.pop(context);
-                      },
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: const Icon(Icons.volunteer_activism_outlined, color: Color(0xFFD4AF37)),
+                          title: Text(tr('شارك التطبيق كصدقة جارية', 'Share App (Sadaqah Jariyah)'), style: TextStyle(color: _txt, fontSize: 14)),
+                          onTap: () {
+                            Share.share(
+                              'تطبيق «مصحف العابد» — المصحف الشريف مخطوطاً 100% بخط اليد بالرسم العثماني، مع التلاوة والتفسير والزاد اليومي مجاناً وبدون إعلانات:\n$kItqanWebsiteUrl',
+                            );
+                          },
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.help_outline, color: Color(0xFFD4AF37)),
+                          title: Text(tr('تعليمات الاستخدام والمساعدة', 'Usage Guide & Help'), style: TextStyle(color: _txt, fontSize: 14)),
+                          onTap: () {
+                            Navigator.pop(context);
+                            widget.onOpenUsageGuide();
+                          },
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.verified_outlined, color: Color(0xFFD4AF37)),
+                          title: Text('إتقان للتقنية — ITQAN TECH', style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 13.5)),
+                          subtitle: Text(tr('تطوير ونشر تطبيق مصحف العابد المخطوط • $kCurrentAppVersionLabel', 'Developed & Published by ITQAN TECH • $kCurrentAppVersionLabel'), style: TextStyle(color: _subTxt, fontSize: 11)),
+                        ),
+                      ],
                     ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.tips_and_updates_outlined, color: Color(0xFFD4AF37)),
-                      title: Text('إعادة تفعيل شروحات الأزرار الذكية', style: TextStyle(color: _txt, fontSize: 14)),
-                      onTap: () async {
-                        await widget.onResetHints();
-                        if (mounted) Navigator.pop(context);
-                      },
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 10),
-
-              // 4. Share, Guide & About Itqan Tech
-              Card(
-                color: _card,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  side: const BorderSide(color: Color(0x33D4AF37)),
-                ),
-                child: Column(
-                  children: [
-                    ListTile(
-                      leading: const Icon(Icons.volunteer_activism_outlined, color: Color(0xFFD4AF37)),
-                      title: Text('شارك التطبيق كصدقة جارية', style: TextStyle(color: _txt, fontSize: 14)),
-                      onTap: () {
-                        Share.share(
-                          'تطبيق «مصحف العابد» — المصحف الشريف مخطوطاً 100% بخط اليد بالرسم العثماني، مع التلاوة والتفسير والزاد اليومي مجاناً وبدون إعلانات:\n$kItqanWebsiteUrl',
-                        );
-                      },
-                    ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.help_outline, color: Color(0xFFD4AF37)),
-                      title: Text('تعليمات الاستخدام والمساعدة', style: TextStyle(color: _txt, fontSize: 14)),
-                      onTap: () {
-                        Navigator.pop(context);
-                        widget.onOpenUsageGuide();
-                      },
-                    ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.verified_outlined, color: Color(0xFFD4AF37)),
-                      title: Text('إتقان للتقنية — ITQAN TECH', style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 13.5)),
-                      subtitle: Text('تطوير ونشر تطبيق مصحف العابد المخطوط • $kCurrentAppVersionLabel', style: TextStyle(color: _subTxt, fontSize: 11)),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
-  Widget _storageRow(String label, int bytes, VoidCallback onClear) {
+  Widget _storageRow(String label, int bytes, VoidCallback onClear, String clearLabel) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -424,7 +426,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               onPressed: onClear,
-              child: const Text('مسح', style: TextStyle(fontSize: 12)),
+              child: Text(clearLabel, style: const TextStyle(fontSize: 12)),
             ),
         ],
       ),

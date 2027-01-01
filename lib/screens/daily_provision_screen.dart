@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 import '../data/adhkar_data.dart';
 import '../data/nawawi40_data.dart';
 import '../data/quran_stories_data.dart';
+import '../services/app_locale_service.dart';
 import '../services/hijri_calendar_service.dart';
 import '../services/native_bridge_service.dart';
 import '../services/prayer_times_service.dart';
@@ -269,28 +270,29 @@ class _DailyProvisionScreenState extends State<DailyProvisionScreen>
 
   @override
   Widget build(BuildContext context) {
+    final loc = AppLocaleService.instance;
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: loc.textDirection,
       child: Scaffold(
         backgroundColor: _bg,
         appBar: AppBar(
           backgroundColor: const Color(0xFF0B3B2E),
           foregroundColor: const Color(0xFFE5C158),
-          title: const Text('الزاد اليومي', style: TextStyle(fontWeight: FontWeight.bold)),
+          title: Text(loc.t('الزاد اليومي', 'Daily Provision'), style: const TextStyle(fontWeight: FontWeight.bold)),
           bottom: TabBar(
             controller: _tabCtrl,
             isScrollable: true,
             indicatorColor: const Color(0xFFE5C158),
             labelColor: const Color(0xFFE5C158),
             unselectedLabelColor: Colors.white70,
-            tabs: const [
-              Tab(icon: Icon(Icons.menu_book_outlined, size: 18), text: 'حصن المسلم'),
-              Tab(icon: Icon(Icons.touch_app_outlined, size: 18), text: 'المسبحة'),
-              Tab(icon: Icon(Icons.explore_outlined, size: 18), text: 'الصلاة والقبلة'),
-              Tab(icon: Icon(Icons.calendar_month_outlined, size: 18), text: 'التقويم الهجري'),
-              Tab(icon: Icon(Icons.widgets_outlined, size: 18), text: 'ودجت الشاشة'),
-              Tab(icon: Icon(Icons.auto_stories_outlined, size: 18), text: 'الأربعون النووية'),
-            Tab(icon: Icon(Icons.menu_book_outlined, size: 18), text: 'قصص القرآن'),
+            tabs: [
+              Tab(icon: const Icon(Icons.menu_book_outlined, size: 18), text: loc.t('حصن المسلم', 'Adhkar')),
+              Tab(icon: const Icon(Icons.touch_app_outlined, size: 18), text: loc.t('المسبحة', 'Tasbih')),
+              Tab(icon: const Icon(Icons.explore_outlined, size: 18), text: loc.t('الصلاة والقبلة', 'Prayer & Qibla')),
+              Tab(icon: const Icon(Icons.calendar_month_outlined, size: 18), text: loc.t('التقويم الهجري', 'Hijri Calendar')),
+              Tab(icon: const Icon(Icons.widgets_outlined, size: 18), text: loc.t('ودجت الشاشة', 'Widget')),
+              Tab(icon: const Icon(Icons.auto_stories_outlined, size: 18), text: loc.t('الأربعون النووية', '40 Hadith')),
+              Tab(icon: const Icon(Icons.menu_book_outlined, size: 18), text: loc.t('قصص القرآن', 'Quran Stories')),
             ],
           ),
         ),

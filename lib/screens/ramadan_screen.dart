@@ -2,7 +2,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import '../data/adhkar_data.dart';
+import '../services/app_locale_service.dart';
 import '../services/hijri_calendar_service.dart';
 import '../services/native_bridge_service.dart';
 import '../services/prayer_times_service.dart';
@@ -10,7 +12,10 @@ import '../services/storage_service.dart';
 import 'notifications_hub_screen.dart';
 
 /// شاشة «زاد رمضان» المستقلة (100% دون إنترنت):
-/// 1) الختمة | 2) الإمساكية والعدّاد | 3) الأدعية والعشر وزكاة الفطر | 4) منبّهات رمضان
+/// 1) الختمة (عدد الختمات رقماً + إنجاز اليوم والزيادة)
+/// 2) الإمساكية والعدّاد التنازلي (+ خيار الويدجت الاختياري)
+/// 3) الأدعية الموثّقة + فقه الصيام الميسّر + قضاء الصيام والست من شوال + محاسبة اليوم + بطاقات التهنئة + زكاة الفطر
+/// 4) منبّهات رمضان المستقلة
 class RamadanScreen extends StatefulWidget {
   final String readingTheme;
   final int currentMushafPage;
@@ -80,12 +85,40 @@ const List<_RamadanDua> _kAuthenticRamadanDuas = [
   ),
 ];
 
-const List<(String id, String title, String subtitle)> _kLastTenDeeds = [
-  ('qiyam', 'قيام الليل والتهجّد والوتر', 'من قام ليلة القدر إيماناً واحتساباً غُفر له ما تقدّم من ذنبه'),
+const List<(String q, String a)> _kFastingFiqhFaq = [
+  (
+    'ما هي مفسدات الصيام الرئيسية؟',
+    'الأكل والشرب عمداً، والجماع في نهار رمضان، وإنزال المني عمداً، والقيء عمداً، والحقن المغذية التي تقوم مقام الطعام والشراب، وخروج دم الحيض أو النفاس.',
+  ),
+  (
+    'ما الأمور التي لا تُفطر الصائم؟',
+    'السواك، والمضمضة والاستنشاق دون مبالغة، وقطرة العين والأذن، والحقن العلاجية غير المغذية (كالأنسولين والعضل والوريد غير المغذي)، وسحب عينة دم يسيرة للتحليل، والقيء غير المتعمد، وبلع الريق المعتاد.',
+  ),
+  (
+    'ما حكم من أكل أو شرب ناسياً؟',
+    'صيامه صحيح تام ولا قضاء عليه ولا كفارة، لقول النبي ﷺ: «مَنْ نَسِيَ وَهُوَ صَائِمٌ فَأَكَلَ أَوْ شَرِبَ فَلْيُتِمَّ صَوْمَهُ، فَإِنَّمَا أَطْعَمَهُ اللَّهُ وَسَقَاهُ» (متفق عليه).',
+  ),
+  (
+    'أحكام القضاء والفدية للمعذورين',
+    'المريض مرضاً يُرجى برؤه والمسافر والحائض والنفساء يقضون الأيام التي أفطروها بعد رمضان. أما الكبير العاجز عن الصيام أو المريض مرضاً مزمناً لا يُرجى برؤه، فيُطعم عن كل يوم مسكيناً (فدية) ولا قضاء عليه.',
+  ),
+  (
+    'سنن السحور والإفطار المستحبة',
+    'تأخير السحور إلى قبيل الفجر، وتعجيل الإفطار فور تحقق غروب الشمس على رطب أو تمر أو ماء، والدعاء عند الإفطار، والإكثار من تلاوة القرآن وقيام الليل.',
+  ),
+  (
+    'سنن يوم عيد الفطر وصيغة التكبير',
+    'إخراج زكاة الفطر قبل صلاة العيد، والاغتسال والتطيب ولبس أحسن الثياب، والإفطار على تمرات وتراً قبل الخروج للصلاة، والتكبير من ليلة العيد حتى صلاته: «الله أكبر الله أكبر، لا إله إلا الله، والله أكبر الله أكبر، ولله الحمد».',
+  ),
+];
+
+const List<(String id, String title, String subtitle)> _kDailyRamadanDeeds = [
+  ('prayers', 'الصلوات الخمس في وقتها', 'المحافظة على الفرائض والسنن الرواتب'),
   ('quran', 'تلاوة ورد القرآن الكريم', 'تلاوة متدبّرة ومراجعة ما تيسّر من كتاب الله'),
-  ('dua', 'الإلحاح بالدعاء والاستغفار', 'الإكثار من: اللهم إنك عفو تحب العفو فاعف عني'),
-  ('sadaqah', 'صدقة ولو يسيرة في الليلة', 'الصدقة في ليلة القدر خير من صدقة ألف شهر'),
+  ('qiyam', 'صلاة التراويح / قيام الليل والوتر', 'من قام رمضان إيماناً واحتساباً غُفر له ما تقدّم من ذنبه'),
   ('adhkar', 'أذكار الصباح والمساء والنوم', 'المحافظة على الأذكار اليومية المأثورة'),
+  ('dua', 'الدعاء قبل الإفطار والاستغفار', 'للصائم عند فطره دعوة لا تُردّ'),
+  ('sadaqah', 'صدقة أو صلة رحم أو تفطير صائم', 'ولو بشق تمرة أو كلمة طيبة'),
 ];
 
 class _RamadanScreenState extends State<RamadanScreen>
@@ -99,6 +132,8 @@ class _RamadanScreenState extends State<RamadanScreen>
   late TabController _tabCtrl;
   final StorageService _storage = StorageService();
   final TextEditingController _saaPriceCtrl = TextEditingController();
+  final TextEditingController _customKhatmasCtrl = TextEditingController();
+  final TextEditingController _greetingNameCtrl = TextEditingController();
 
   Timer? _tickTimer;
   DateTime _now = DateTime.now();
@@ -112,27 +147,35 @@ class _RamadanScreenState extends State<RamadanScreen>
   int _hijriOffset = 0;
   Map<String, int> _prayerOffsets = const {};
 
-  // الختمة
-  int _khatmaTarget = 1; // 1, 2, 3, أو 0 للمخصّص
-  int _customDailyPages = 20;
+  // الختمة وإنجاز اليوم
+  int _khatmaTarget = 1; // 1, 2, 3, أو 0 للمخصّص (عدد الختمات رقماً)
+  double _customKhatmasCount = 4.0;
   int _khatmaPage = 1;
+  int _todayReadPages = 0;
 
   // خيار عدّاد الويدجت الاختياري في رمضان فقط
   bool _widgetShowRamadanCountdown = false;
 
-  // العشر الأواخر وزكاة الفطر
-  Map<String, bool> _lastTenDone = {};
+  // محاسبة اليوم + القضاء + الست من شوال + التهنئة + زكاة الفطر
+  Map<String, bool> _dailyDeedsDone = {};
+  int _qadaMissed = 0;
+  int _qadaDone = 0;
+  int _shawwalDone = 0;
+  int _greetingTemplateIdx = 0;
   int _zakatFamily = 1;
   double _zakatSaaPrice = 1000.0;
 
   // منبّهات رمضان المرتبطة بنظام المنبّهات الموحّد
   List<Map<String, dynamic>> _customAlarms = [];
-  int _suhoorOffsetMin = 50; // قبل الفجر بـ 50 دقيقة
-  int _iftarDuaOffsetMin = 15; // قبل المغرب بـ 15 دقيقة
+  int _suhoorOffsetMin = 50;
+  int _iftarDuaOffsetMin = 15;
   int _qiyamHour = 23;
   int _qiyamMinute = 0;
 
   bool _loading = true;
+
+  String get _todayDateKey =>
+      '${_now.year}-${_now.month.toString().padLeft(2, '0')}-${_now.day.toString().padLeft(2, '0')}';
 
   @override
   void initState() {
@@ -149,6 +192,8 @@ class _RamadanScreenState extends State<RamadanScreen>
     _tickTimer?.cancel();
     _tabCtrl.dispose();
     _saaPriceCtrl.dispose();
+    _customKhatmasCtrl.dispose();
+    _greetingNameCtrl.dispose();
     super.dispose();
   }
 
@@ -162,10 +207,15 @@ class _RamadanScreenState extends State<RamadanScreen>
     final pOff = await _storage.getPrayerOffsets();
 
     final kTarget = await _storage.getRamadanKhatmaTarget();
-    final kCustom = await _storage.getRamadanCustomPages();
+    final kCustomKhatmas = await _storage.getRamadanCustomKhatmas();
     final kPage = await _storage.getRamadanKhatmaPage();
+    final todayRead = await _storage.getRamadanTodayReadPages(_todayDateKey);
     final wRamadan = await _storage.getWidgetShowRamadanCountdown();
     final deeds = await _storage.getRamadanLastTenChecklist();
+    final qMissed = await _storage.getRamadanQadaMissed();
+    final qDone = await _storage.getRamadanQadaDone();
+    final shDone = await _storage.getRamadanShawwalDone();
+    final greetName = await _storage.getRamadanGreetingName();
     final zFam = await _storage.getRamadanZakatFamily();
     final zPrice = await _storage.getRamadanZakatSaaPrice();
     final alarms = await _storage.getCustomAlarms();
@@ -180,10 +230,18 @@ class _RamadanScreenState extends State<RamadanScreen>
       _hijriOffset = hOff;
       _prayerOffsets = pOff;
       _khatmaTarget = kTarget;
-      _customDailyPages = kCustom;
+      _customKhatmasCount = kCustomKhatmas;
+      _customKhatmasCtrl.text = kCustomKhatmas == kCustomKhatmas.roundToDouble()
+          ? kCustomKhatmas.toInt().toString()
+          : kCustomKhatmas.toStringAsFixed(1);
       _khatmaPage = kPage;
+      _todayReadPages = todayRead;
       _widgetShowRamadanCountdown = wRamadan;
-      _lastTenDone = deeds;
+      _dailyDeedsDone = deeds;
+      _qadaMissed = qMissed;
+      _qadaDone = qDone;
+      _shawwalDone = shDone;
+      _greetingNameCtrl.text = greetName;
       _zakatFamily = zFam;
       _zakatSaaPrice = zPrice;
       _saaPriceCtrl.text =
@@ -204,6 +262,16 @@ class _RamadanScreenState extends State<RamadanScreen>
   Color get _txt => _isDark ? const Color(0xFFF1EFE8) : const Color(0xFF1A1A1A);
   Color get _subTxt => _isDark ? Colors.white70 : Colors.black54;
 
+  double get _activeKhatmasCount {
+    if (_khatmaTarget == 1) return 1.0;
+    if (_khatmaTarget == 2) return 2.0;
+    if (_khatmaTarget == 3) return 3.0;
+    return _customKhatmasCount.clamp(0.5, 30.0);
+  }
+
+  int get _totalMonthPages => (_activeKhatmasCount * 604).round();
+  int get _dailyPagesGoal => (_totalMonthPages / 30.0).ceil().clamp(1, 604);
+
   (double lat, double lng, double? tz, String name) _activeCoords() {
     if (_useGps && _gpsLat != null && _gpsLng != null) {
       return (_gpsLat!, _gpsLng!, null, 'موقعك الحالي (GPS)');
@@ -222,13 +290,6 @@ class _RamadanScreenState extends State<RamadanScreen>
       method: _calcMethod,
       minuteOffsets: _prayerOffsets,
     );
-  }
-
-  int get _dailyPagesGoal {
-    if (_khatmaTarget == 1) return 20;
-    if (_khatmaTarget == 2) return 40;
-    if (_khatmaTarget == 3) return 60;
-    return _customDailyPages;
   }
 
   Map<String, dynamic>? _findAlarm(String label) {
@@ -306,65 +367,82 @@ class _RamadanScreenState extends State<RamadanScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: _bg,
-        appBar: AppBar(
-          backgroundColor: _kGreen,
-          foregroundColor: Colors.white,
-          title: const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.nights_stay, color: _kGold, size: 22),
-              SizedBox(width: 8),
-              Text('زاد رمضان', style: TextStyle(fontWeight: FontWeight.bold)),
-            ],
-          ),
-          bottom: TabBar(
-            controller: _tabCtrl,
-            indicatorColor: _kGold,
-            labelColor: _kGold,
-            unselectedLabelColor: Colors.white70,
-            labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
-            tabs: const [
-              Tab(icon: Icon(Icons.menu_book_rounded, size: 19), text: 'الختمة'),
-              Tab(icon: Icon(Icons.calendar_month_rounded, size: 19), text: 'الإمساكية'),
-              Tab(icon: Icon(Icons.auto_awesome_rounded, size: 19), text: 'الأدعية والعشر'),
-              Tab(icon: Icon(Icons.alarm_rounded, size: 19), text: 'المنبّهات'),
-            ],
-          ),
-        ),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator(color: _kGold))
-            : TabBarView(
-                controller: _tabCtrl,
+    return ValueListenableBuilder<String>(
+      valueListenable: AppLocaleService.instance.langNotifier,
+      builder: (_, langCode, __) {
+        final isEn = langCode == 'en';
+        String tr(String ar, String en) => isEn ? en : ar;
+        return Directionality(
+          textDirection: isEn ? TextDirection.ltr : TextDirection.rtl,
+          child: Scaffold(
+            backgroundColor: _bg,
+            appBar: AppBar(
+              backgroundColor: _kGreen,
+              foregroundColor: Colors.white,
+              title: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  _buildKhatmaTab(),
-                  _buildImsakiyahTab(),
-                  _buildDuasAndLastTenTab(),
-                  _buildAlarmsTab(),
+                  const Icon(Icons.nights_stay, color: _kGold, size: 22),
+                  const SizedBox(width: 8),
+                  Text(tr('زاد رمضان', 'Ramadan Provision'),
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
                 ],
               ),
-      ),
+              bottom: TabBar(
+                controller: _tabCtrl,
+                indicatorColor: _kGold,
+                labelColor: _kGold,
+                unselectedLabelColor: Colors.white70,
+                labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                tabs: [
+                  Tab(icon: const Icon(Icons.menu_book_rounded, size: 19), text: tr('الختمة', 'Khatma')),
+                  Tab(icon: const Icon(Icons.calendar_month_rounded, size: 19), text: tr('الإمساكية', 'Imsakiyah')),
+                  Tab(icon: const Icon(Icons.auto_awesome_rounded, size: 19), text: tr('الأدعية', 'Duas & Fiqh')),
+                  Tab(icon: const Icon(Icons.alarm_rounded, size: 19), text: tr('المنبّهات', 'Alarms')),
+                ],
+              ),
+            ),
+            body: _loading
+                ? const Center(child: CircularProgressIndicator(color: _kGold))
+                : TabBarView(
+                    controller: _tabCtrl,
+                    children: [
+                      _buildKhatmaTab(tr),
+                      _buildImsakiyahTab(tr),
+                      _buildDuasAndFiqhTab(tr),
+                      _buildAlarmsTab(tr),
+                    ],
+                  ),
+          ),
+        );
+      },
     );
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // 1) تبويب الختمة
+  // 1) تبويب الختمة (تخصيص بعدد الختمات رقماً + إنجاز اليوم والزيادة)
   // ═══════════════════════════════════════════════════════════════════════════
-  Widget _buildKhatmaTab() {
+  Widget _buildKhatmaTab(String Function(String, String) tr) {
+    final khatmas = _activeKhatmasCount;
+    final totalMonth = _totalMonthPages;
     final daily = _dailyPagesGoal;
-    final perPrayer = (daily / 5.0);
+    final perPrayer = daily / 5.0;
     final progress = (_khatmaPage / 604.0).clamp(0.0, 1.0);
     final pct = (progress * 100).round();
     final remaining = (604 - _khatmaPage).clamp(0, 604);
     final daysLeft = daily > 0 ? (remaining / daily).ceil() : 0;
 
+    final todayDiff = _todayReadPages - daily;
+    final todayPct = (daily > 0 ? (_todayReadPages / daily) : 0.0).clamp(0.0, 1.0);
+    final khatmasStr = khatmas == khatmas.roundToDouble()
+        ? khatmas.toInt().toString()
+        : khatmas.toStringAsFixed(1);
+
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        // بطاقة التقدّم الحالية
+        // بطاقة التقدّم وإنجاز اليوم
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -382,9 +460,9 @@ class _RamadanScreenState extends State<RamadanScreen>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'تقدّم ختمة رمضان',
-                    style: TextStyle(color: _kGold, fontSize: 16, fontWeight: FontWeight.bold),
+                  Text(
+                    tr('تقدّم ختمة رمضان', 'Ramadan Khatma Progress'),
+                    style: const TextStyle(color: _kGold, fontSize: 15.5, fontWeight: FontWeight.bold),
                   ),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -392,54 +470,110 @@ class _RamadanScreenState extends State<RamadanScreen>
                       color: Colors.black26,
                       borderRadius: BorderRadius.circular(20),
                     ),
-                    child: Text(
-                      '$pct%',
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                    ),
+                    child: Text('$pct%',
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               ClipRRect(
                 borderRadius: BorderRadius.circular(8),
                 child: LinearProgressIndicator(
                   value: progress,
-                  minHeight: 10,
+                  minHeight: 9,
                   backgroundColor: Colors.white24,
                   valueColor: const AlwaysStoppedAnimation<Color>(_kGold),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('الصفحة الحالية: $_khatmaPage / 604',
+                  Text(tr('الصفحة الحالية: $_khatmaPage / 604', 'Current page: $_khatmaPage / 604'),
                       style: const TextStyle(color: Colors.white, fontSize: 13)),
-                  Text('المتبقي: $remaining صفحة (~$daysLeft يوم)',
+                  Text(tr('المتبقي: $remaining ص (~$daysLeft يوم)', 'Remaining: $remaining p (~$daysLeft d)'),
                       style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
                 ],
               ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: _kGold,
-                        foregroundColor: Colors.black,
-                        padding: const EdgeInsets.symmetric(vertical: 11),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
-                      onPressed: () {
-                        Navigator.pop(context);
-                        widget.onOpenPage(_khatmaPage);
-                      },
-                      icon: const Icon(Icons.menu_book, size: 18),
-                      label: Text('افتح ورد اليوم (ص $_khatmaPage)',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                    ),
+              const SizedBox(height: 12),
+
+              // صندوق «إنجاز اليوم والزيادة» قبل إغلاق الهاتف
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.24),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: todayDiff >= 0 ? const Color(0xFF4ADE80) : _kGold.withOpacity(0.45),
                   ),
-                ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          tr('إنجاز اليوم (قبل إغلاق الهاتف)', "Today's Reading Progress"),
+                          style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold),
+                        ),
+                        Text(
+                          tr('$_todayReadPages / $daily صفحة', '$_todayReadPages / $daily pages'),
+                          style: const TextStyle(color: _kGold, fontSize: 12.5, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: todayPct,
+                        minHeight: 6,
+                        backgroundColor: Colors.white24,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          todayDiff >= 0 ? const Color(0xFF4ADE80) : _kGold,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      todayDiff > 0
+                          ? tr('ما شاء الله! زِدت عن ورد اليوم بـ +$todayDiff صفحة',
+                              'MashaAllah! You read +$todayDiff extra pages beyond today\'s goal')
+                          : todayDiff == 0
+                              ? tr('أتممت ورد اليوم بالكامل — تقبّل الله منك',
+                                  'You completed today\'s goal — May Allah accept it')
+                              : tr('متبقي لإتمام ورد اليوم: ${-todayDiff} صفحة',
+                                  'Remaining for today\'s goal: ${-todayDiff} pages'),
+                      style: TextStyle(
+                        color: todayDiff >= 0 ? const Color(0xFF86EFAC) : Colors.white70,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _kGold,
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(context);
+                    widget.onOpenPage(_khatmaPage);
+                  },
+                  icon: const Icon(Icons.menu_book, size: 18),
+                  label: Text(tr('افتح ورد اليوم (ص $_khatmaPage)', "Open Today's Wird (p. $_khatmaPage)"),
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                ),
               ),
               const SizedBox(height: 8),
               Row(
@@ -449,44 +583,67 @@ class _RamadanScreenState extends State<RamadanScreen>
                       style: OutlinedButton.styleFrom(
                         foregroundColor: Colors.white,
                         side: BorderSide(color: _kGold.withOpacity(0.55)),
+                        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
                       onPressed: () async {
                         final nextPage = (_khatmaPage + daily).clamp(1, 604);
-                        setState(() => _khatmaPage = nextPage);
+                        final newToday = _todayReadPages + daily;
+                        setState(() {
+                          _khatmaPage = nextPage;
+                          _todayReadPages = newToday;
+                        });
                         await _storage.saveRamadanKhatmaPage(nextPage);
+                        await _storage.saveRamadanTodayReadPages(_todayDateKey, newToday);
                         if (!mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(nextPage >= 604
-                                ? 'مبارك! أتممت الختمة بحمد الله وتوفيقه'
-                                : 'تقبّل الله! تم التحديث إلى صفحة $nextPage'),
+                                ? tr('مبارك! أتممت الختمة بحمد الله وتوفيقه', 'Mubarak! You completed the Khatma!')
+                                : tr('تقبّل الله! تم تسجيل ورد اليوم والوصول لصفحة $nextPage',
+                                    'Recorded today\'s wird! Now at page $nextPage')),
                           ),
                         );
                       },
-                      icon: const Icon(Icons.check_circle_outline, size: 17, color: _kGold),
-                      label: Text('أتممت ورد اليوم (+$daily ص)', style: const TextStyle(fontSize: 12)),
+                      icon: const Icon(Icons.check_circle_outline, size: 16, color: _kGold),
+                      label: Text(tr('أتممت الورد', 'Complete Wird'),
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
                     ),
                   ),
                   const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white70,
-                      side: const BorderSide(color: Colors.white24),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white30),
+                        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: () async {
+                        final synced = widget.currentMushafPage.clamp(1, 604);
+                        final delta = synced - _khatmaPage;
+                        final newToday = delta > 0 ? (_todayReadPages + delta) : _todayReadPages;
+                        setState(() {
+                          _khatmaPage = synced;
+                          _todayReadPages = newToday;
+                        });
+                        await _storage.saveRamadanKhatmaPage(synced);
+                        await _storage.saveRamadanTodayReadPages(_todayDateKey, newToday);
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(delta > 0
+                                ? tr('تم حفظ وصولك لصفحة $synced (+$delta صفحة اليوم)',
+                                    'Saved page $synced (+$delta pages today)')
+                                : tr('تمت المزامنة مع صفحتك الحالية (ص $synced)',
+                                    'Synced to current page ($synced)')),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.sync, size: 16, color: Colors.white70),
+                      label: Text(tr('مزامنة ص ${widget.currentMushafPage}', 'Sync p. ${widget.currentMushafPage}'),
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
                     ),
-                    onPressed: () async {
-                      final synced = widget.currentMushafPage.clamp(1, 604);
-                      setState(() => _khatmaPage = synced);
-                      await _storage.saveRamadanKhatmaPage(synced);
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('تمت المزامنة مع صفحتك الحالية (ص $synced)')),
-                      );
-                    },
-                    icon: const Icon(Icons.sync, size: 16),
-                    label: Text('مزامنة (ص ${widget.currentMushafPage})',
-                        style: const TextStyle(fontSize: 11.5)),
                   ),
                 ],
               ),
@@ -495,7 +652,7 @@ class _RamadanScreenState extends State<RamadanScreen>
         ),
         const SizedBox(height: 14),
 
-        // اختيار خطة الختمة
+        // اختيار خطة الختمة + التخصيص بكتابة عدد الختمات رقماً
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -506,58 +663,106 @@ class _RamadanScreenState extends State<RamadanScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('اختر خطة ختمتك في رمضان',
+              Text(tr('اختر خطة ختمتك في رمضان', 'Choose Your Ramadan Khatma Plan'),
                   style: TextStyle(color: _txt, fontSize: 15, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 4),
-              Text(
-                'الورد اليومي الحالي: $daily صفحة يومياً (${perPrayer == perPrayer.roundToDouble() ? perPrayer.toInt() : perPrayer.toStringAsFixed(1)} صفحة بعد كل صلاة)',
-                style: TextStyle(color: _subTxt, fontSize: 12.5),
-              ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _planChip(1, 'ختمة واحدة (جزء/يوم)'),
-                  _planChip(2, 'ختمتان (جزآن/يوم)'),
-                  _planChip(3, '3 ختمات (3 أجزاء/يوم)'),
-                  _planChip(0, 'خطة مخصّصة'),
+                  _planChip(1, tr('ختمة واحدة', '1 Khatma')),
+                  _planChip(2, tr('ختمتان', '2 Khatmas')),
+                  _planChip(3, tr('3 ختمات', '3 Khatmas')),
+                  _planChip(0, tr('تخصيص عدد الختمات', 'Custom # Khatmas')),
                 ],
               ),
               if (_khatmaTarget == 0) ...[
                 const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Text('عدد الصفحات يومياً: $_customDailyPages صفحة',
-                        style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 13)),
-                  ],
-                ),
-                Slider(
-                  value: _customDailyPages.toDouble(),
-                  min: 4,
-                  max: 100,
-                  divisions: 24,
-                  activeColor: _kGold,
-                  label: '$_customDailyPages صفحة',
-                  onChanged: (v) async {
-                    final pages = v.round();
-                    setState(() => _customDailyPages = pages);
-                    await _storage.saveRamadanCustomPages(pages);
+                TextField(
+                  controller: _customKhatmasCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  style: TextStyle(color: _txt, fontWeight: FontWeight.bold, fontSize: 15),
+                  decoration: InputDecoration(
+                    labelText: tr('اكتب عدد الختمات المطلوبة في رمضان (مثلاً: 4 أو 5 أو 10)',
+                        'Enter target number of Khatmas in Ramadan (e.g., 4, 5)'),
+                    labelStyle: TextStyle(color: _subTxt, fontSize: 12),
+                    prefixIcon: const Icon(Icons.edit_note, color: _kGold),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    isDense: true,
+                  ),
+                  onChanged: (val) async {
+                    final parsed = double.tryParse(val.trim());
+                    if (parsed != null && parsed >= 0.5 && parsed <= 30.0) {
+                      setState(() => _customKhatmasCount = parsed);
+                      await _storage.saveRamadanCustomKhatmas(parsed);
+                    }
                   },
                 ),
               ],
-              const Divider(height: 24),
+              const SizedBox(height: 12),
+
+              // بطاقة النتائج المحسوبة تلقائياً
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: _kGreen.withOpacity(_isDark ? 0.45 : 0.08),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: _kGold.withOpacity(0.4)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr('نتائج خطتك ($khatmasStr ختمة خلال 30 يوماً):',
+                          'Plan Results ($khatmasStr Khatma(s) in 30 days):'),
+                      style: TextStyle(
+                        color: _isDark ? _kGold : _kGreen,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: _statBox(tr('الورد اليومي', 'Daily Goal'), tr('$daily صفحة', '$daily p'))),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: _statBox(
+                            tr('بعد كل صلاة', 'Per Prayer'),
+                            tr('${perPrayer == perPrayer.roundToDouble() ? perPrayer.toInt() : perPrayer.toStringAsFixed(1)} ص', '${perPrayer == perPrayer.roundToDouble() ? perPrayer.toInt() : perPrayer.toStringAsFixed(1)} p'),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(child: _statBox(tr('الأجزاء يومياً', 'Juz / Day'), khatmasStr)),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      tr('إجمالي الصفحات خلال الشهر: $totalMonth صفحة',
+                          'Total pages in Ramadan: $totalMonth pages'),
+                      style: TextStyle(color: _subTxt, fontSize: 11.5),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 22),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('تصفير الختمة والبدء من صفحة 1', style: TextStyle(color: _subTxt, fontSize: 12.5)),
+                  Text(tr('تصفير الختمة والبدء من صفحة 1', 'Reset Khatma to page 1'),
+                      style: TextStyle(color: _subTxt, fontSize: 12.5)),
                   TextButton.icon(
                     onPressed: () async {
-                      setState(() => _khatmaPage = 1);
+                      setState(() {
+                        _khatmaPage = 1;
+                        _todayReadPages = 0;
+                      });
                       await _storage.saveRamadanKhatmaPage(1);
+                      await _storage.saveRamadanTodayReadPages(_todayDateKey, 0);
                     },
                     icon: const Icon(Icons.restart_alt, size: 18, color: _kGold),
-                    label: const Text('إعادة للبدء', style: TextStyle(color: _kGold)),
+                    label: Text(tr('إعادة للبدء', 'Reset'), style: const TextStyle(color: _kGold)),
                   ),
                 ],
               ),
@@ -565,6 +770,26 @@ class _RamadanScreenState extends State<RamadanScreen>
           ),
         ),
       ],
+    );
+  }
+
+  Widget _statBox(String label, String value) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+      decoration: BoxDecoration(
+        color: _card,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _kGold.withOpacity(0.25)),
+      ),
+      child: Column(
+        children: [
+          Text(label, style: TextStyle(color: _subTxt, fontSize: 10.5), textAlign: TextAlign.center),
+          const SizedBox(height: 3),
+          Text(value,
+              style: TextStyle(color: _txt, fontSize: 13.5, fontWeight: FontWeight.bold),
+              textAlign: TextAlign.center),
+        ],
+      ),
     );
   }
 
@@ -590,23 +815,22 @@ class _RamadanScreenState extends State<RamadanScreen>
   // ═══════════════════════════════════════════════════════════════════════════
   // 2) تبويب الإمساكية والعدّاد التنازلي + خيار الويدجت الاختياري
   // ═══════════════════════════════════════════════════════════════════════════
-  Widget _buildImsakiyahTab() {
+  Widget _buildImsakiyahTab(String Function(String, String) tr) {
     final todayHijri = HijriCalendarService.fromGregorian(_now, dayOffset: _hijriOffset);
     final (_, _, _, cityName) = _activeCoords();
     final todayTimes = _calcForDate(_now);
     final imsakToday = todayTimes.fajr.subtract(const Duration(minutes: 10));
 
-    // تحديد العدّاد التنازلي الحي داخل التطبيق
     String countdownLabel;
     Duration remaining;
     if (_now.isAfter(todayTimes.fajr) && _now.isBefore(todayTimes.maghrib)) {
-      countdownLabel = 'متبقي على الإفطار (المغرب)';
+      countdownLabel = tr('متبقي على الإفطار (المغرب)', 'Time until Iftar (Maghrib)');
       remaining = todayTimes.maghrib.difference(_now);
     } else if (_now.isAfter(imsakToday) && _now.isBefore(todayTimes.fajr)) {
-      countdownLabel = 'متبقي على أذان الفجر';
+      countdownLabel = tr('متبقي على أذان الفجر', 'Time until Fajr Adhan');
       remaining = todayTimes.fajr.difference(_now);
     } else {
-      countdownLabel = 'متبقي على الإمساك';
+      countdownLabel = tr('متبقي على الإمساك', 'Time until Imsak');
       final nextImsak = _now.isBefore(imsakToday)
           ? imsakToday
           : _calcForDate(_now.add(const Duration(days: 1)))
@@ -620,7 +844,6 @@ class _RamadanScreenState extends State<RamadanScreen>
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        // بطاقة العدّاد التنازلي الحي
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -634,16 +857,12 @@ class _RamadanScreenState extends State<RamadanScreen>
           ),
           child: Column(
             children: [
-              Text(
-                '${todayHijri.formatted} • $cityName',
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
-                textAlign: TextAlign.center,
-              ),
+              Text('${todayHijri.formatted} • $cityName',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  textAlign: TextAlign.center),
               const SizedBox(height: 6),
-              Text(
-                countdownLabel,
-                style: const TextStyle(color: _kGold, fontSize: 14.5, fontWeight: FontWeight.bold),
-              ),
+              Text(countdownLabel,
+                  style: const TextStyle(color: _kGold, fontSize: 14.5, fontWeight: FontWeight.bold)),
               const SizedBox(height: 6),
               Text(
                 PrayerTimesService.formatCountdown(remaining),
@@ -658,9 +877,9 @@ class _RamadanScreenState extends State<RamadanScreen>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
-                  _miniTimeBadge('الإمساك', PrayerTimesService.formatTime12(imsakToday)),
-                  _miniTimeBadge('الفجر', PrayerTimesService.formatTime12(todayTimes.fajr)),
-                  _miniTimeBadge('الإفطار', PrayerTimesService.formatTime12(todayTimes.maghrib)),
+                  _miniTimeBadge(tr('الإمساك', 'Imsak'), PrayerTimesService.formatTime12(imsakToday)),
+                  _miniTimeBadge(tr('الفجر', 'Fajr'), PrayerTimesService.formatTime12(todayTimes.fajr)),
+                  _miniTimeBadge(tr('الإفطار', 'Iftar'), PrayerTimesService.formatTime12(todayTimes.maghrib)),
                 ],
               ),
             ],
@@ -668,7 +887,6 @@ class _RamadanScreenState extends State<RamadanScreen>
         ),
         const SizedBox(height: 10),
 
-        // خيار العدّاد التنازلي الاختياري في الويدجت (رمضان فقط)
         if (!kIsWeb)
           Container(
             decoration: BoxDecoration(
@@ -679,11 +897,12 @@ class _RamadanScreenState extends State<RamadanScreen>
             child: SwitchListTile(
               activeColor: _kGold,
               title: Text(
-                'إظهار عدّاد الإفطار والسحور في الويدجت',
+                tr('إظهار عدّاد الإفطار والسحور في الويدجت', 'Show Iftar/Suhoor Countdown in Widget'),
                 style: TextStyle(color: _txt, fontSize: 13.5, fontWeight: FontWeight.bold),
               ),
               subtitle: Text(
-                'خيار اختياري: يظهر تلقائياً على الويدجت خلال شهر رمضان فقط ويختفي تلقائياً في 1 شوال.',
+                tr('خيار اختياري: يظهر تلقائياً على الويدجت خلال شهر رمضان فقط ويختفي تلقائياً في 1 شوال.',
+                    'Optional: auto-displays on widget during Ramadan only and hides automatically on 1 Shawwal.'),
                 style: TextStyle(color: _subTxt, fontSize: 11.5),
               ),
               value: _widgetShowRamadanCountdown,
@@ -695,7 +914,6 @@ class _RamadanScreenState extends State<RamadanScreen>
           ),
         const SizedBox(height: 12),
 
-        // جدول إمساكية 30 يوماً
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
@@ -709,26 +927,23 @@ class _RamadanScreenState extends State<RamadanScreen>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('إمساكية رمضان $ramadanYear هـ',
+                  Text(tr('إمساكية رمضان $ramadanYear هـ', 'Ramadan Imsakiyah $ramadanYear AH'),
                       style: TextStyle(color: _txt, fontSize: 15, fontWeight: FontWeight.bold)),
-                  Text('★ الليالي الوترية', style: TextStyle(color: _kGold, fontSize: 11.5, fontWeight: FontWeight.bold)),
+                  Text(tr('★ الليالي الوترية', '★ Odd Nights'),
+                      style: const TextStyle(color: _kGold, fontSize: 11.5, fontWeight: FontWeight.bold)),
                 ],
               ),
               const SizedBox(height: 10),
-              // ترويسة الجدول
               Container(
                 padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-                decoration: BoxDecoration(
-                  color: _kGreen,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Row(
+                decoration: BoxDecoration(color: _kGreen, borderRadius: BorderRadius.circular(8)),
+                child: Row(
                   children: [
-                    Expanded(flex: 2, child: Text('اليوم', style: TextStyle(color: _kGold, fontSize: 11.5, fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
-                    Expanded(flex: 2, child: Text('الإمساك', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
-                    Expanded(flex: 2, child: Text('الفجر', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
-                    Expanded(flex: 2, child: Text('الظهر', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
-                    Expanded(flex: 2, child: Text('المغرب', style: TextStyle(color: _kGold, fontSize: 11.5, fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
+                    Expanded(flex: 2, child: Text(tr('اليوم', 'Day'), style: const TextStyle(color: _kGold, fontSize: 11.5, fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
+                    Expanded(flex: 2, child: Text(tr('الإمساك', 'Imsak'), style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
+                    Expanded(flex: 2, child: Text(tr('الفجر', 'Fajr'), style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
+                    Expanded(flex: 2, child: Text(tr('الظهر', 'Dhuhr'), style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
+                    Expanded(flex: 2, child: Text(tr('المغرب', 'Maghrib'), style: const TextStyle(color: _kGold, fontSize: 11.5, fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
                   ],
                 ),
               ),
@@ -770,7 +985,7 @@ class _RamadanScreenState extends State<RamadanScreen>
                       Expanded(flex: 2, child: Text(_shortTime(imsak), style: TextStyle(color: _subTxt, fontSize: 11.5), textAlign: TextAlign.center)),
                       Expanded(flex: 2, child: Text(_shortTime(t.fajr), style: TextStyle(color: _txt, fontSize: 11.5), textAlign: TextAlign.center)),
                       Expanded(flex: 2, child: Text(_shortTime(t.dhuhr), style: TextStyle(color: _subTxt, fontSize: 11.5), textAlign: TextAlign.center)),
-                      Expanded(flex: 2, child: Text(_shortTime(t.maghrib), style: TextStyle(color: _kGold, fontSize: 11.5, fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
+                      Expanded(flex: 2, child: Text(_shortTime(t.maghrib), style: const TextStyle(color: _kGold, fontSize: 11.5, fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
                     ],
                   ),
                 );
@@ -799,22 +1014,41 @@ class _RamadanScreenState extends State<RamadanScreen>
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // 3) تبويب الأدعية الموثّقة + العشر الأواخر + حاسبة زكاة الفطر
+  // 3) تبويب الأدعية والفقه + قضاء الصيام والست من شوال + محاسبة اليوم + التهنئة + زكاة الفطر
   // ═══════════════════════════════════════════════════════════════════════════
-  Widget _buildDuasAndLastTenTab() {
+  Widget _buildDuasAndFiqhTab(String Function(String, String) tr) {
     final zakatTotal = _zakatFamily * _zakatSaaPrice;
     final zakatStr = zakatTotal == zakatTotal.roundToDouble()
         ? zakatTotal.toInt().toString()
         : zakatTotal.toStringAsFixed(2);
+    final qadaRemaining = (_qadaMissed - _qadaDone).clamp(0, 30);
+    final deedsCompleted = _kDailyRamadanDeeds.where((d) => _dailyDeedsDone[d.$1] == true).length;
+    final deedsPct = ((deedsCompleted / _kDailyRamadanDeeds.length) * 100).round();
+
+    final greetingTemplates = [
+      (
+        'مبارك الشهر',
+        'مبارك عليكم شهر رمضان المبارك 🌙\nأعاننا الله وإياكم على صيامه وقيامه وتلاوة كتابه، وتقبّل منا ومنكم صالح الأعمال.',
+      ),
+      (
+        'العشر الأواخر',
+        'بلغنا الله وإياكم ليلة القدر وجعلنا فيها من المقبولين والمعتوقين من النار ✨\nاللهم إنك عفو تحب العفو فاعف عنا.',
+      ),
+      (
+        'عيد الفطر',
+        'تقبّل الله منا ومنكم صالح الأعمال، وعيد فطر مبارك 🌙✨\nأعاده الله علينا وعليكم باليُمن والخير والبركات.',
+      ),
+    ];
 
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        // قسم الأدعية الموثّقة
-        Text('أدعية الصيام ورمضان المأثورة الصحيحة',
+        // 1) الأدعية الموثّقة
+        Text(tr('أدعية الصيام ورمضان المأثورة الصحيحة', 'Authentic Ramadan & Fasting Duas'),
             style: TextStyle(color: _txt, fontSize: 15.5, fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
-        Text('مقتصرة على ما ثبت في القرآن الكريم والسنة الصحيحة فقط.',
+        Text(tr('مقتصرة على ما ثبت في القرآن الكريم والسنة الصحيحة فقط.',
+                'Strictly limited to authentic Quran & Sunnah narrations.'),
             style: TextStyle(color: _subTxt, fontSize: 12)),
         const SizedBox(height: 10),
         ..._kAuthenticRamadanDuas.map((d) => Container(
@@ -837,31 +1071,200 @@ class _RamadanScreenState extends State<RamadanScreen>
                       ),
                       IconButton(
                         visualDensity: VisualDensity.compact,
-                        tooltip: 'نسخ الدعاء',
+                        tooltip: tr('نسخ الدعاء', 'Copy Dua'),
                         icon: Icon(Icons.copy, size: 17, color: _subTxt),
                         onPressed: () {
                           Clipboard.setData(ClipboardData(text: '${d.title}:\n${d.text}\n(${d.source})'));
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('تم نسخ الدعاء')),
+                            SnackBar(content: Text(tr('تم نسخ الدعاء', 'Dua copied'))),
                           );
                         },
                       ),
                     ],
                   ),
                   const SizedBox(height: 6),
-                  Text(
-                    d.text,
-                    style: TextStyle(color: _txt, fontSize: 15, height: 1.8, fontWeight: FontWeight.w500),
-                  ),
+                  Text(d.text,
+                      style: TextStyle(color: _txt, fontSize: 15, height: 1.8, fontWeight: FontWeight.w500)),
                   const SizedBox(height: 8),
-                  Text('المصدر: ${d.source}',
+                  Text(tr('المصدر: ${d.source}', 'Source: ${d.source}'),
                       style: TextStyle(color: _subTxt, fontSize: 11.5, fontStyle: FontStyle.italic)),
                 ],
               ),
             )),
         const SizedBox(height: 10),
 
-        // متابعة العشر الأواخر والليالي الوترية
+        // 2) فقه الصيام الميسّر (سؤال وجواب)
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: _card,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: _kGold.withOpacity(0.32)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.menu_book_outlined, color: _kGold, size: 20),
+                  const SizedBox(width: 8),
+                  Text(tr('فقه الصيام الميسّر وسنن العيد', 'Essential Fasting Fiqh & Eid Sunnahs'),
+                      style: TextStyle(color: _txt, fontSize: 15, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              const SizedBox(height: 6),
+              ..._kFastingFiqhFaq.map((qa) => Theme(
+                    data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      childrenPadding: const EdgeInsets.only(bottom: 10),
+                      iconColor: _kGold,
+                      collapsedIconColor: _subTxt,
+                      title: Text(qa.$1,
+                          style: TextStyle(color: _txt, fontSize: 13.5, fontWeight: FontWeight.w600)),
+                      children: [
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Text(qa.$2,
+                              style: TextStyle(color: _subTxt, fontSize: 13, height: 1.65)),
+                        ),
+                      ],
+                    ),
+                  )),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 3) مُفكّرة قضاء الصيام + صيام الست من شوال
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: _card,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: _kGold.withOpacity(0.35)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.event_repeat_rounded, color: _kGold, size: 20),
+                  const SizedBox(width: 8),
+                  Text(tr('مُفكّرة قضاء الصيام والست من شوال', 'Qada Fasting & 6 Days of Shawwal'),
+                      style: TextStyle(color: _txt, fontSize: 14.5, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(tr('الأيام التي أُفطرت بعذر:', 'Missed days (Qada):'),
+                      style: TextStyle(color: _txt, fontSize: 13)),
+                  Row(
+                    children: [
+                      IconButton(
+                        onPressed: _qadaMissed > 0
+                            ? () async {
+                                setState(() {
+                                  _qadaMissed--;
+                                  if (_qadaDone > _qadaMissed) _qadaDone = _qadaMissed;
+                                });
+                                await _storage.saveRamadanQadaMissed(_qadaMissed);
+                                await _storage.saveRamadanQadaDone(_qadaDone);
+                              }
+                            : null,
+                        icon: const Icon(Icons.remove_circle_outline, color: _kGold),
+                      ),
+                      Text('$_qadaMissed',
+                          style: TextStyle(color: _txt, fontSize: 15, fontWeight: FontWeight.bold)),
+                      IconButton(
+                        onPressed: _qadaMissed < 30
+                            ? () async {
+                                setState(() => _qadaMissed++);
+                                await _storage.saveRamadanQadaMissed(_qadaMissed);
+                              }
+                            : null,
+                        icon: const Icon(Icons.add_circle_outline, color: _kGold),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              if (_qadaMissed > 0) ...[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      tr('تم قضاؤها: $_qadaDone • المتبقي: $qadaRemaining يوم',
+                          'Completed: $_qadaDone • Remaining: $qadaRemaining d'),
+                      style: TextStyle(color: _subTxt, fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _kGreen,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      ),
+                      onPressed: qadaRemaining > 0
+                          ? () async {
+                              setState(() => _qadaDone++);
+                              await _storage.saveRamadanQadaDone(_qadaDone);
+                            }
+                          : null,
+                      child: Text(tr('أتممت قضاء يوم', '+1 Qada Done'), style: const TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+              ],
+              const Divider(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(tr('صيام الست من شوال ($_shawwalDone / 6)', '6 Days of Shawwal ($_shawwalDone / 6)'),
+                            style: TextStyle(color: _txt, fontSize: 13.5, fontWeight: FontWeight.bold)),
+                        Text(
+                          tr('«مَنْ صَامَ رَمَضَانَ ثُمَّ أَتْبَعَهُ سِتًّا مِنْ شَوَّالٍ كَانَ كَصِيَامِ الدَّهْرِ» — صحيح مسلم (1164)',
+                              'Sahih Muslim (1164): Fasting Ramadan + 6 days of Shawwal equals fasting a whole year.'),
+                          style: TextStyle(color: _subTxt, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      IconButton(
+                        onPressed: _shawwalDone > 0
+                            ? () async {
+                                setState(() => _shawwalDone--);
+                                await _storage.saveRamadanShawwalDone(_shawwalDone);
+                              }
+                            : null,
+                        icon: const Icon(Icons.remove_circle_outline, color: _kGold),
+                      ),
+                      IconButton(
+                        onPressed: _shawwalDone < 6
+                            ? () async {
+                                setState(() => _shawwalDone++);
+                                await _storage.saveRamadanShawwalDone(_shawwalDone);
+                              }
+                            : null,
+                        icon: const Icon(Icons.add_circle_outline, color: _kGold),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 4) جدول محاسبة اليوم الرمضاني والعشر الأواخر
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -875,22 +1278,23 @@ class _RamadanScreenState extends State<RamadanScreen>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('متابعة العشر الأواخر والليالي الوترية',
+                  Text(tr('محاسبة اليوم الرمضاني ($deedsPct%)', 'Daily Ramadan Tracker ($deedsPct%)'),
                       style: TextStyle(color: _txt, fontSize: 14.5, fontWeight: FontWeight.bold)),
                   TextButton(
                     onPressed: () async {
-                      setState(() => _lastTenDone = {});
+                      setState(() => _dailyDeedsDone = {});
                       await _storage.saveRamadanLastTenChecklist({});
                     },
-                    child: const Text('ليلة جديدة', style: TextStyle(color: _kGold, fontSize: 12)),
+                    child: Text(tr('يوم جديد', 'New Day'), style: const TextStyle(color: _kGold, fontSize: 12)),
                   ),
                 ],
               ),
-              Text('الليالي الوترية: 21 • 23 • 25 • 27 • 29 رمضان',
-                  style: TextStyle(color: _kGold, fontSize: 12, fontWeight: FontWeight.w600)),
+              Text(tr('الليالي الوترية في العشر الأواخر: 21 • 23 • 25 • 27 • 29 رمضان',
+                      'Odd nights in Last 10: 21 • 23 • 25 • 27 • 29 Ramadan'),
+                  style: const TextStyle(color: _kGold, fontSize: 12, fontWeight: FontWeight.w600)),
               const SizedBox(height: 6),
-              ..._kLastTenDeeds.map((item) {
-                final checked = _lastTenDone[item.$1] == true;
+              ..._kDailyRamadanDeeds.map((item) {
+                final checked = _dailyDeedsDone[item.$1] == true;
                 return CheckboxListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -905,9 +1309,9 @@ class _RamadanScreenState extends State<RamadanScreen>
                   subtitle: Text(item.$3, style: TextStyle(color: _subTxt, fontSize: 11.5)),
                   value: checked,
                   onChanged: (v) async {
-                    final next = Map<String, bool>.from(_lastTenDone);
+                    final next = Map<String, bool>.from(_dailyDeedsDone);
                     next[item.$1] = v == true;
-                    setState(() => _lastTenDone = next);
+                    setState(() => _dailyDeedsDone = next);
                     await _storage.saveRamadanLastTenChecklist(next);
                   },
                 );
@@ -917,7 +1321,102 @@ class _RamadanScreenState extends State<RamadanScreen>
         ),
         const SizedBox(height: 14),
 
-        // حاسبة زكاة الفطر
+        // 5) مُولّد بطاقات تهنئة رمضان والعيد
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: _card,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: _kGold.withOpacity(0.35)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.card_giftcard_rounded, color: _kGold, size: 20),
+                  const SizedBox(width: 8),
+                  Text(tr('بطاقة تهنئة برمضان والعيد', 'Ramadan & Eid Greeting Card'),
+                      style: TextStyle(color: _txt, fontSize: 14.5, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                children: List.generate(greetingTemplates.length, (i) {
+                  final sel = _greetingTemplateIdx == i;
+                  return ChoiceChip(
+                    label: Text(greetingTemplates[i].$1,
+                        style: TextStyle(color: sel ? Colors.black : _txt, fontSize: 12)),
+                    selected: sel,
+                    selectedColor: _kGold,
+                    onSelected: (_) => setState(() => _greetingTemplateIdx = i),
+                  );
+                }),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _greetingNameCtrl,
+                style: TextStyle(color: _txt),
+                decoration: InputDecoration(
+                  labelText: tr('اسمك (اختياري ليظهر في التهنئة)', 'Your name (optional)'),
+                  labelStyle: TextStyle(color: _subTxt, fontSize: 12),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  isDense: true,
+                ),
+                onChanged: (v) => _storage.saveRamadanGreetingName(v.trim()),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(colors: [Color(0xFF0B3B2E), Color(0xFF145A46)]),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: _kGold.withOpacity(0.55)),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      greetingTemplates[_greetingTemplateIdx].$2,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 13.5, height: 1.7),
+                    ),
+                    if (_greetingNameCtrl.text.trim().isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text('— ${_greetingNameCtrl.text.trim()}',
+                          style: const TextStyle(color: _kGold, fontWeight: FontWeight.bold, fontSize: 13)),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _kGold,
+                    foregroundColor: Colors.black,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: () {
+                    final sender = _greetingNameCtrl.text.trim();
+                    final body = greetingTemplates[_greetingTemplateIdx].$2 +
+                        (sender.isNotEmpty ? '\n\n— $sender' : '') +
+                        '\n\nعبر تطبيق «مصحف العابد» المخطوط\nhttps://itqan-tech.netlify.app';
+                    Share.share(body);
+                  },
+                  icon: const Icon(Icons.share, size: 18),
+                  label: Text(tr('مشاركة التهنئة', 'Share Greeting'),
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 6) حاسبة زكاة الفطر
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -932,7 +1431,7 @@ class _RamadanScreenState extends State<RamadanScreen>
                 children: [
                   const Icon(Icons.calculate_outlined, color: _kGold, size: 20),
                   const SizedBox(width: 8),
-                  Text('حاسبة زكاة الفطر',
+                  Text(tr('حاسبة زكاة الفطر', 'Zakat al-Fitr Calculator'),
                       style: TextStyle(color: _txt, fontSize: 15, fontWeight: FontWeight.bold)),
                 ],
               ),
@@ -940,7 +1439,7 @@ class _RamadanScreenState extends State<RamadanScreen>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('عدد أفراد الأسرة:', style: TextStyle(color: _txt, fontSize: 13.5)),
+                  Text(tr('عدد أفراد الأسرة:', 'Family members:'), style: TextStyle(color: _txt, fontSize: 13.5)),
                   Row(
                     children: [
                       IconButton(
@@ -971,7 +1470,7 @@ class _RamadanScreenState extends State<RamadanScreen>
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 style: TextStyle(color: _txt),
                 decoration: InputDecoration(
-                  labelText: 'قيمة الصاع الواحد في بلدك',
+                  labelText: tr('قيمة الصاع الواحد في بلدك', 'Value of 1 Sa\' in your currency'),
                   labelStyle: TextStyle(color: _subTxt, fontSize: 12.5),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   isDense: true,
@@ -993,11 +1492,11 @@ class _RamadanScreenState extends State<RamadanScreen>
                 ),
                 child: Column(
                   children: [
-                    Text('إجمالي زكاة الفطر المستحقة',
+                    Text(tr('إجمالي زكاة الفطر المستحقة', 'Total Zakat al-Fitr Due'),
                         style: TextStyle(color: _subTxt, fontSize: 12)),
                     const SizedBox(height: 4),
                     Text(
-                      '$zakatStr (لـ $_zakatFamily ${_zakatFamily == 1 ? 'فرد' : 'أفراد'})',
+                      tr('$zakatStr (لـ $_zakatFamily ${_zakatFamily == 1 ? "فرد" : "أفراد"})', '$zakatStr (for $_zakatFamily ${_zakatFamily == 1 ? "person" : "people"})'),
                       style: TextStyle(
                         color: _isDark ? _kGold : _kGreen,
                         fontSize: 18,
@@ -1009,7 +1508,8 @@ class _RamadanScreenState extends State<RamadanScreen>
               ),
               const SizedBox(height: 8),
               Text(
-                'مقدارها صاع من غالب قوت البلد (قرابة 2.5 – 3 كجم للفرد)، ووقتها الأفضل قبل صلاة العيد، ويجوز إخراجها قبل العيد بيوم أو يومين.',
+                tr('مقدارها صاع من غالب قوت البلد (قرابة 2.5 – 3 كجم للفرد)، ووقتها الأفضل قبل صلاة العيد، ويجوز إخراجها قبل العيد بيوم أو يومين.',
+                    '1 Sa\' (~2.5–3 kg of staple food) per person, best given before Eid prayer (permissible 1–2 days before Eid).'),
                 style: TextStyle(color: _subTxt, fontSize: 11.5, height: 1.5),
               ),
             ],
@@ -1022,7 +1522,7 @@ class _RamadanScreenState extends State<RamadanScreen>
   // ═══════════════════════════════════════════════════════════════════════════
   // 4) تبويب منبّهات رمضان (مرتبطة بنظام المنبّهات المستقل الموحّد)
   // ═══════════════════════════════════════════════════════════════════════════
-  Widget _buildAlarmsTab() {
+  Widget _buildAlarmsTab(String Function(String, String) tr) {
     final todayTimes = _calcForDate(_now);
     final suhoorTime = todayTimes.fajr.subtract(Duration(minutes: _suhoorOffsetMin));
     final iftarDuaTime = todayTimes.maghrib.subtract(Duration(minutes: _iftarDuaOffsetMin));
@@ -1035,23 +1535,21 @@ class _RamadanScreenState extends State<RamadanScreen>
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        Text(
-          'منبّهات رمضان السريعة',
-          style: TextStyle(color: _txt, fontSize: 15.5, fontWeight: FontWeight.bold),
-        ),
+        Text(tr('منبّهات رمضان السريعة', 'Quick Ramadan Alarms'),
+            style: TextStyle(color: _txt, fontSize: 15.5, fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
         Text(
-          'تُحفظ تلقائياً ضمن قسم المنبّهات المستقل في التطبيق وتعمل بصوت وتكرار يومي حتى دون إنترنت.',
+          tr('تُحفظ تلقائياً ضمن قسم المنبّهات المستقل في التطبيق وتعمل بصوت وتكرار يومي حتى دون إنترنت.',
+              'Saved automatically in your independent Alarms Hub and works offline daily.'),
           style: TextStyle(color: _subTxt, fontSize: 12),
         ),
         const SizedBox(height: 12),
 
-        // 1) منبّه السحور
         _alarmCard(
           icon: Icons.dark_mode_outlined,
-          title: 'منبّه السحور',
+          title: tr('منبّه السحور', 'Suhoor Alarm'),
           subtitle:
-              'الوقت المقترح: ${PrayerTimesService.formatTime12(suhoorTime)} (قبل الفجر بـ $_suhoorOffsetMin دقيقة)',
+              tr('الوقت المقترح: ${PrayerTimesService.formatTime12(suhoorTime)} (قبل الفجر بـ $_suhoorOffsetMin دقيقة)', 'Suggested: ${PrayerTimesService.formatTime12(suhoorTime)} ($_suhoorOffsetMin min before Fajr)'),
           enabled: suhoorOn,
           onToggle: (v) => _setRamadanAlarm(_kSuhoorLabel, suhoorTime.hour, suhoorTime.minute, v),
           extra: Wrap(
@@ -1059,7 +1557,7 @@ class _RamadanScreenState extends State<RamadanScreen>
             children: [30, 45, 50, 60, 90].map((m) {
               final sel = _suhoorOffsetMin == m;
               return ChoiceChip(
-                label: Text('$m د', style: TextStyle(fontSize: 11.5, color: sel ? Colors.black : _txt)),
+                label: Text(tr('$m د', '${m}m'), style: TextStyle(fontSize: 11.5, color: sel ? Colors.black : _txt)),
                 selected: sel,
                 selectedColor: _kGold,
                 onSelected: (_) async {
@@ -1075,12 +1573,11 @@ class _RamadanScreenState extends State<RamadanScreen>
         ),
         const SizedBox(height: 10),
 
-        // 2) تنبيه ساعة الدعاء قبل الإفطار
         _alarmCard(
           icon: Icons.wb_twilight,
-          title: 'تنبيه الدعاء قبل الإفطار',
+          title: tr('تنبيه الدعاء قبل الإفطار', 'Pre-Iftar Dua Reminder'),
           subtitle:
-              'الوقت المقترح: ${PrayerTimesService.formatTime12(iftarDuaTime)} (قبل المغرب بـ $_iftarDuaOffsetMin دقيقة)',
+              tr('الوقت المقترح: ${PrayerTimesService.formatTime12(iftarDuaTime)} (قبل المغرب بـ $_iftarDuaOffsetMin دقيقة)', 'Suggested: ${PrayerTimesService.formatTime12(iftarDuaTime)} ($_iftarDuaOffsetMin min before Maghrib)'),
           enabled: iftarOn,
           onToggle: (v) => _setRamadanAlarm(_kIftarDuaLabel, iftarDuaTime.hour, iftarDuaTime.minute, v),
           extra: Wrap(
@@ -1088,7 +1585,7 @@ class _RamadanScreenState extends State<RamadanScreen>
             children: [10, 15, 20, 30].map((m) {
               final sel = _iftarDuaOffsetMin == m;
               return ChoiceChip(
-                label: Text('$m د', style: TextStyle(fontSize: 11.5, color: sel ? Colors.black : _txt)),
+                label: Text(tr('$m د', '${m}m'), style: TextStyle(fontSize: 11.5, color: sel ? Colors.black : _txt)),
                 selected: sel,
                 selectedColor: _kGold,
                 onSelected: (_) async {
@@ -1104,11 +1601,10 @@ class _RamadanScreenState extends State<RamadanScreen>
         ),
         const SizedBox(height: 10),
 
-        // 3) تنبيه قيام الليل والليالي الوترية
         _alarmCard(
           icon: Icons.nights_stay_outlined,
-          title: 'تذكير قيام الليل والليالي الوترية',
-          subtitle: 'الوقت المحدّد: ${PrayerTimesService.formatTime12(qiyamTime)}',
+          title: tr('تذكير قيام الليل والليالي الوترية', 'Qiyam & Odd Nights Reminder'),
+          subtitle: tr('الوقت المحدّد: ${PrayerTimesService.formatTime12(qiyamTime)}', 'Selected time: ${PrayerTimesService.formatTime12(qiyamTime)}'),
           enabled: qiyamOn,
           onToggle: (v) => _setRamadanAlarm(_kQiyamLabel, _qiyamHour, _qiyamMinute, v),
           extra: Align(
@@ -1132,7 +1628,7 @@ class _RamadanScreenState extends State<RamadanScreen>
                 }
               },
               icon: const Icon(Icons.access_time, size: 17),
-              label: const Text('تغيير وقت التذكير', style: TextStyle(fontSize: 12.5)),
+              label: Text(tr('تغيير وقت التذكير', 'Change Time'), style: const TextStyle(fontSize: 12.5)),
             ),
           ),
         ),
@@ -1149,14 +1645,17 @@ class _RamadanScreenState extends State<RamadanScreen>
             await Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) => NotificationsHubScreen(readingTheme: widget.readingTheme, currentPage: widget.currentMushafPage),
+                builder: (_) => NotificationsHubScreen(
+                  readingTheme: widget.readingTheme,
+                  currentPage: widget.currentMushafPage,
+                ),
               ),
             );
             _loadAll();
           },
           icon: const Icon(Icons.notifications_active_outlined),
-          label: const Text('إدارة جميع المنبّهات في مركز التنبيهات المستقل',
-              style: TextStyle(fontWeight: FontWeight.bold)),
+          label: Text(tr('إدارة جميع المنبّهات في مركز التنبيهات المستقل', 'Manage All Alarms in Alarms Hub'),
+              style: const TextStyle(fontWeight: FontWeight.bold)),
         ),
       ],
     );
