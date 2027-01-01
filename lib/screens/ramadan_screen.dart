@@ -1149,7 +1149,7 @@ class _RamadanScreenState extends State<RamadanScreen>
             await Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) => NotificationsHubScreen(readingTheme: widget.readingTheme),
+                builder: (_) => NotificationsHubScreen(readingTheme: widget.readingTheme, currentPage: widget.currentMushafPage),
               ),
             );
             _loadAll();
